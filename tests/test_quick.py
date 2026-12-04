@@ -204,6 +204,87 @@ class KeyHoldTests(unittest.TestCase):
         self.assertTrue(alone("rctrl", {k.VK_CONTROL, k.VK_RCONTROL}))
         self.assertFalse(alone("rctrl", {k.VK_CONTROL, k.VK_LCONTROL}))
         self.assertFalse(alone("shift", {k.VK_SHIFT, k.VK_LBUTTON}))
+        # Space bị hook giữ lại: Windows không thấy nhấn, hỏi hook
+        with patch.object(keywatch.space_gate, "state", keywatch.SpaceGate.WAITING):
+            self.assertTrue(alone("space", set()))
+            self.assertFalse(alone("space", {k.VK_SHIFT}))
+        self.assertFalse(alone("space", {k.VK_SPACE}))
+
+
+class SpaceGateTests(unittest.TestCase):
+    SPACE, A = keywatch.VK_SPACE, 0x41
+    TAG = keywatch.INJECT_TAG
+
+    def setUp(self):
+        self.now = 0.0
+        self.timers = FakeTimers()
+        self.fired, self.sent, self.mods = [], [], False
+        self.gate = None
+        self.hold = keywatch.KeyHold(key_name="space", start_timer=self.timers,
+                                     alone=lambda: self.gate.holding(), clock=lambda: self.now)
+        self.hold.enabled = True
+        self.hold.on_hold = lambda: self.fired.append(True)
+        self.gate = keywatch.SpaceGate(self.hold, send=self.sent.extend, modifiers_down=lambda: self.mods)
+
+    def press(self, vk, down, extra=0):
+        return self.gate.on_key(vk, 0x39 if vk == self.SPACE else 0x1E, 0, extra, down)
+
+    def typed(self):
+        return [(vk, up) for vk, _, _, _, up in self.sent]
+
+    def test_tap_types_one_space_on_release(self):
+        self.assertTrue(self.press(self.SPACE, True))  # chặn: chưa gõ, chưa cuộn trang
+        self.assertEqual(self.sent, [])
+        self.assertTrue(self.press(self.SPACE, False))
+        self.assertEqual(self.typed(), [(self.SPACE, False), (self.SPACE, True)])
+        self.assertTrue(all(extra == self.TAG for *_, extra, _ in self.sent))
+        self.assertFalse(self.press(self.SPACE, True, extra=self.TAG))  # dấu cách app gõ lại: cho qua
+        self.timers.fire()
+        self.assertEqual(self.fired, [])
+
+    def test_hold_opens_region_and_swallows_space(self):
+        self.press(self.SPACE, True)
+        self.now = 0.5
+        self.assertTrue(self.press(self.SPACE, True))  # Windows tự lặp phím: vẫn chặn
+        self.timers.fire()
+        self.assertEqual(self.fired, [True])
+        self.assertTrue(self.press(self.SPACE, True))
+        self.assertTrue(self.press(self.SPACE, False))
+        self.assertEqual(self.sent, [])  # không gõ dấu cách nào
+        self.assertTrue(self.press(self.SPACE, True))  # lần nhấn sau giữ lại như thường
+        self.assertTrue(self.press(self.SPACE, False))
+        self.assertEqual(self.typed(), [(self.SPACE, False), (self.SPACE, True)])
+
+    def test_fast_typing_keeps_order(self):
+        self.press(self.SPACE, True)
+        self.assertTrue(self.press(self.A, True))  # phím đè nhau: chặn rồi gõ lại sau dấu cách
+        self.assertEqual(self.typed(), [(self.SPACE, False), (self.A, False)])
+        self.assertFalse(self.press(self.A, False))
+        self.assertFalse(self.press(self.SPACE, False))  # Space đã gõ: nhả phím đi qua
+        self.timers.fire()
+        self.assertEqual(self.fired, [])
+
+    def test_with_modifier_passes_through(self):
+        self.mods = True  # Ctrl+Space, Shift+Space...
+        self.assertFalse(self.press(self.SPACE, True))
+        self.assertFalse(self.press(self.SPACE, False))
+        self.timers.fire()
+        self.assertEqual((self.sent, self.fired), ([], []))
+
+    def test_mouse_while_holding_lets_space_through(self):
+        self.press(self.SPACE, True)
+        self.hold.mouse(0x0001)
+        self.assertFalse(self.press(self.SPACE, True))  # lần lặp tiếp theo thành Space bình thường
+        self.assertFalse(self.press(self.SPACE, False))
+        self.timers.fire()
+        self.assertEqual((self.sent, self.fired), ([], []))
+
+    def test_released_before_timer_does_not_open(self):
+        self.press(self.SPACE, True)
+        self.press(self.SPACE, False)
+        self.timers.fire()
+        self.assertEqual(self.fired, [])
+        self.assertEqual(len(self.sent), 2)
 
 
 class TranslateImageTests(unittest.TestCase):

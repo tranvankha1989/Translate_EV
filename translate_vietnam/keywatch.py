@@ -6,6 +6,11 @@ của phím vừa nhấn, không chặn và không làm chậm bàn phím, khôn
 App chỉ ghi lại thời điểm nhấn Ctrl+X, Ctrl+C và lúc giữ / nhả phím giữ, không lưu hay gửi phím
 nào khác, và chỉ đăng ký nghe khi tính năng sửa chính tả hoặc giữ phím để dịch đang bật.
 Chuột chỉ được nghe trong lúc đang giữ phím (để Shift+lăn chuột, Shift+bấm chuột không mở khung).
+
+Riêng phím giữ là Space: chỉ nghe thì lúc giữ Space trang web / PDF sẽ cuộn đi và ô đang gõ
+có thêm dấu cách. Vì vậy khi chọn Space (và chỉ khi đó) app đặt thêm một hook bàn phím: tạm giữ
+lại phím Space, nhả nhanh thì gõ lại một dấu cách, gõ phím khác trong lúc giữ thì gõ dấu cách
+trước rồi tới phím đó, giữ đủ lâu thì mở khung và bỏ phím Space đó.
 """
 import ctypes
 import os
@@ -29,15 +34,26 @@ HID_USAGE_PAGE_GENERIC, HID_USAGE_MOUSE, HID_USAGE_KEYBOARD = 0x01, 0x02, 0x06
 VK_LBUTTON, VK_RBUTTON, VK_MBUTTON = 0x01, 0x02, 0x04
 VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN = 0x10, 0x11, 0x12, 0x5B, 0x5C
 VK_LSHIFT, VK_RSHIFT, VK_LCONTROL, VK_RCONTROL = 0xA0, 0xA1, 0xA2, 0xA3
-VK_C, VK_X, VK_INSERT = 0x43, 0x58, 0x2D
+VK_C, VK_X, VK_INSERT, VK_SPACE, VK_PACKET = 0x43, 0x58, 0x2D, 0x20, 0xE7
+SC_SPACE = 0x39
 CUT_WINDOW = 2.0  # giây: clipboard đổi trong khoảng này sau Ctrl+X mới tính là cắt
 HOLD_SECONDS = 0.6  # giữ riêng phím giữ lâu chừng này thì mở khung chọn vùng màn hình
 # Phím giữ (tên giống config.HOLD_KEYS): virtual key, chỉ tính phím bên phải.
 HOLD_KEY_VK = {"shift": (VK_SHIFT, False), "rshift": (VK_SHIFT, True),
-               "ctrl": (VK_CONTROL, False), "rctrl": (VK_CONTROL, True)}
+               "ctrl": (VK_CONTROL, False), "rctrl": (VK_CONTROL, True), "space": (VK_SPACE, False)}
 # Lúc mở khung: phím phải đang được nhấn, các phím không được nhấn cùng (ngoài Alt / Win / nút chuột).
+# Space bị hook giữ lại nên Windows không thấy nó đang nhấn: hỏi hook (None).
 _HOLD_STATE = {"shift": (VK_SHIFT, (VK_CONTROL,)), "rshift": (VK_RSHIFT, (VK_LSHIFT, VK_CONTROL)),
-               "ctrl": (VK_CONTROL, (VK_SHIFT,)), "rctrl": (VK_RCONTROL, (VK_LCONTROL, VK_SHIFT))}
+               "ctrl": (VK_CONTROL, (VK_SHIFT,)), "rctrl": (VK_RCONTROL, (VK_LCONTROL, VK_SHIFT)),
+               "space": (None, (VK_SHIFT, VK_CONTROL))}
+
+# Hook bàn phím (chỉ dùng khi phím giữ là Space)
+WH_KEYBOARD_LL = 13
+WM_KEYDOWN, WM_SYSKEYDOWN = 0x0100, 0x0104
+LLKHF_EXTENDED, LLKHF_INJECTED, LLKHF_UP = 0x01, 0x10, 0x80
+INPUT_KEYBOARD = 1
+KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE = 0x0001, 0x0002, 0x0004
+INJECT_TAG = 0x54564E53  # đánh dấu phím app tự gõ lại, để hook cho qua
 
 
 class RAWINPUTDEVICE(ctypes.Structure):
@@ -72,7 +88,44 @@ class RAWINPUT(ctypes.Structure):
     _fields_ = [("header", RAWINPUTHEADER), ("data", _RAWDATA)]
 
 
-user32.RegisterRawInputDevices.argtypes = [ctypes.POINTER(RAWINPUTDEVICE), wintypes.UINT, wintypes.UINT]
+class KBDLLHOOKSTRUCT(ctypes.Structure):
+    _fields_ = [("vkCode", wintypes.DWORD), ("scanCode", wintypes.DWORD), ("flags", wintypes.DWORD),
+                ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+
+class KEYBDINPUT(ctypes.Structure):
+    _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD), ("dwFlags", wintypes.DWORD),
+                ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+
+class MOUSEINPUT(ctypes.Structure):  # chỉ để INPUT có đúng kích thước
+    _fields_ = [("dx", wintypes.LONG), ("dy", wintypes.LONG), ("mouseData", wintypes.DWORD),
+                ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+
+class _INPUTDATA(ctypes.Union):
+    _fields_ = [("ki", KEYBDINPUT), ("mi", MOUSEINPUT)]
+
+
+class INPUT(ctypes.Structure):
+    _anonymous_ = ("data",)
+    _fields_ = [("type", wintypes.DWORD), ("data", _INPUTDATA)]
+
+
+HOOKPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+user32.SetWindowsHookExW.argtypes = [ctypes.c_int, HOOKPROC, wintypes.HINSTANCE, wintypes.DWORD]
+user32.SetWindowsHookExW.restype = wintypes.HANDLE
+user32.UnhookWindowsHookEx.argtypes = [wintypes.HANDLE]
+user32.UnhookWindowsHookEx.restype = wintypes.BOOL
+user32.CallNextHookEx.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM]
+user32.CallNextHookEx.restype = ctypes.c_ssize_t
+user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
+user32.SendInput.restype = wintypes.UINT
+_kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+_kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+_kernel32.GetModuleHandleW.restype = wintypes.HMODULE
+
+user32.RegisterRawInputDevices.argtypes =[ctypes.POINTER(RAWINPUTDEVICE), wintypes.UINT, wintypes.UINT]
 user32.RegisterRawInputDevices.restype = wintypes.BOOL
 user32.GetRawInputData.argtypes = [wintypes.HANDLE, wintypes.UINT, ctypes.c_void_p,
                                    ctypes.POINTER(wintypes.UINT), wintypes.UINT]
@@ -162,7 +215,8 @@ def _foreground_is_own_app():
 def _key_alone(name):
     """Lúc này chỉ có phím giữ name đang được nhấn: không kèm phím bổ trợ khác hay nút chuột."""
     held, excluded = _HOLD_STATE.get(name, _HOLD_STATE["shift"])
-    return _down(held) and not any(
+    held_now = space_gate.holding() if held is None else _down(held)
+    return held_now and not any(
         _down(vk) for vk in excluded + (VK_MENU, VK_LWIN, VK_RWIN, VK_LBUTTON, VK_RBUTTON, VK_MBUTTON))
 
 
@@ -194,7 +248,16 @@ class KeyHold:
         self._token = 0
         self._holding = False
         self._spoiled = False  # lần giữ này đã kèm phím / chuột khác, hoặc đã mở khung
+        self._fired = False  # lần giữ này đã mở khung
         self._last_press = float("-inf")
+
+    @property
+    def fired(self):
+        return self._fired
+
+    @property
+    def spoiled(self):
+        return self._spoiled and not self._fired
 
     def key(self, vk, down, right=False):
         if not self.enabled:
@@ -210,6 +273,7 @@ class KeyHold:
                     return  # Windows tự lặp phím khi đang giữ
                 self._holding, self._spoiled, watch = down, False, down
                 if down:
+                    self._fired = False
                     self._token += 1
                     token = self._token
             elif down and self._holding and not self._spoiled:
@@ -234,7 +298,8 @@ class KeyHold:
             ready = self.enabled and self._holding and not self._spoiled and token == self._token
             if ready:
                 self._spoiled = True
-        if ready and self._alone() and self.on_hold:
+                self._fired = bool(self._alone())  # kiểm tra trong khóa: hook Space đọc fired ngay sau đó
+        if ready and self._fired and self.on_hold:
             self.on_hold()
 
 
@@ -254,6 +319,109 @@ def _watch_mouse(enabled):
 hold.watch_mouse = _watch_mouse
 
 
+def _modifiers_down():
+    return any(_down(vk) for vk in (VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN))
+
+
+def _send_keys(events):
+    """Gõ lại các phím (vk, scan, cờ của hook, dwExtraInfo, nhả phím) theo đúng thứ tự."""
+    inputs = (INPUT * len(events))()
+    for item, (vk, scan, flags, extra, up) in zip(inputs, events):
+        item.type = INPUT_KEYBOARD
+        ki_flags = (KEYEVENTF_EXTENDEDKEY if flags & LLKHF_EXTENDED else 0) | (KEYEVENTF_KEYUP if up else 0)
+        if vk == VK_PACKET:  # chữ Unicode do bộ gõ (UniKey, EVKey...) gửi
+            vk, ki_flags = 0, ki_flags | KEYEVENTF_UNICODE
+        item.ki = KEYBDINPUT(vk, scan, ki_flags, 0, extra)
+    user32.SendInput(len(events), inputs, ctypes.sizeof(INPUT))
+
+
+class SpaceGate:
+    """Khi phím giữ là Space: hook bàn phím giữ lại phím Space cho tới khi biết người dùng muốn gì.
+
+    - Nhả trước khi đủ thời gian giữ: gõ lại một dấu cách (lúc nhả phím).
+    - Nhấn phím khác lúc đang giữ (gõ nhanh, phím đè nhau): gõ dấu cách rồi tới phím đó, đúng thứ tự.
+    - Bấm / lăn chuột lúc đang giữ: lần lặp phím tiếp theo cho Space đi qua như bình thường.
+    - Đang nhấn Shift / Ctrl / Alt / Win (Ctrl+Space đổi bộ gõ...): cho qua, không giữ.
+    - Giữ đủ lâu (khung chọn vùng đã mở): bỏ phím Space đó, không gõ gì.
+
+    on_key() chạy trên luồng của hook (luồng cửa sổ ẩn) và trả về True nếu chặn phím.
+    """
+
+    IDLE, WAITING, PASSED, SWALLOW = range(4)
+
+    def __init__(self, hold_, *, send=None, modifiers_down=None):
+        self.hold = hold_
+        self._send = send or _send_keys
+        self._modifiers_down = modifiers_down or _modifiers_down
+        self.state = self.IDLE
+
+    def holding(self):
+        return self.state == self.WAITING
+
+    def reset(self):
+        self.state = self.IDLE
+
+    def _space(self, flags, up):
+        return VK_SPACE, SC_SPACE, flags & LLKHF_EXTENDED, INJECT_TAG, up
+
+    def on_key(self, vk, scan, flags, extra, down):
+        if extra == INJECT_TAG:
+            return False  # dấu cách app vừa gõ lại
+        if vk != VK_SPACE:
+            if down and self.state == self.WAITING:
+                self.state = self.PASSED
+                self.hold.key(vk, True)  # phím khác: không mở khung
+                self._send([self._space(0, False), (vk, scan, flags, extra, False)])
+                return True
+            return False
+        if down:
+            if self.state == self.IDLE:
+                self.state = self.PASSED if self._modifiers_down() else self.WAITING
+            elif self.state == self.WAITING:
+                if self.hold.fired:
+                    self.state = self.SWALLOW
+                elif self.hold.spoiled:
+                    self.state = self.PASSED  # phím lặp này thành lần nhấn Space bình thường
+            self.hold.key(VK_SPACE, True)
+            return self.state in (self.WAITING, self.SWALLOW)
+        self.hold.key(VK_SPACE, False)  # trước khi xem fired: khung không thể mở sau lúc này
+        state, self.state = self.state, self.IDLE
+        if state == self.WAITING and not self.hold.fired:
+            self._send([self._space(0, False), self._space(0, True)])  # nhấn nhanh: một dấu cách
+        return state in (self.WAITING, self.SWALLOW)
+
+
+space_gate = SpaceGate(hold)
+_hook = None
+_hook_proc = None
+
+
+@HOOKPROC
+def _keyboard_hook(code, wparam, lparam):
+    try:
+        if code == 0:
+            info = ctypes.cast(lparam, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
+            down = wparam in (WM_KEYDOWN, WM_SYSKEYDOWN)
+            if space_gate.on_key(info.vkCode, info.scanCode, info.flags, info.dwExtraInfo, down):
+                return 1
+    except Exception:
+        pass
+    return user32.CallNextHookEx(None, code, wparam, lparam)
+
+
+def _set_space_hook(enabled):
+    """Đặt / gỡ hook giữ phím Space. Gọi trên luồng có vòng nhận message (cửa sổ ẩn)."""
+    global _hook
+    if enabled and not _hook:
+        space_gate.reset()
+        _hook = user32.SetWindowsHookExW(WH_KEYBOARD_LL, _keyboard_hook, _kernel32.GetModuleHandleW(None), 0)
+    elif not enabled and _hook:
+        user32.UnhookWindowsHookEx(_hook)
+        _hook = None
+        space_gate.reset()
+    return bool(_hook) == bool(enabled)
+
+
 def handle_raw_input(lparam):
     """Gọi trong window procedure khi nhận WM_INPUT. Không bao giờ ném lỗi."""
     try:
@@ -264,7 +432,8 @@ def handle_raw_input(lparam):
             hold.mouse(event[1])
             return
         _, vk, down, right = event
-        hold.key(vk, down, right)
+        if not (_hook and vk == VK_SPACE):  # Space: hook đã báo cho hold
+            hold.key(vk, down, right)
         if not down:
             return
         kind = classify_key(vk, ctrl=_down(VK_CONTROL), alt=_down(VK_MENU),
@@ -285,4 +454,5 @@ def set_listening(hwnd, enabled) -> bool:
     if not enabled:
         consume_cut()
         _watch_mouse(False)
+    ok = _set_space_hook(bool(_listen_hwnd) and hold.enabled and hold.key_name == "space") and ok
     return ok

@@ -11,7 +11,7 @@ import threading
 from ctypes import wintypes
 
 APP_NAME = "Translate Vietnam"
-APP_VERSION = "1.2.0"  # tăng số này trước mỗi lần chạy scripts\release.bat
+APP_VERSION = "1.2.1"  # tăng số này trước mỗi lần chạy scripts\release.bat
 UPDATE_REPO = "tranvankha1989/Translate_EV"  # repo GitHub chứa các bản phát hành
 AUTHOR_NAME = "Trần Văn Kha"
 DESIGN_CREDIT = "Design by KhaTran"  # dòng nhỏ cạnh tên app trên Bảng điều khiển
@@ -90,7 +90,8 @@ DEFAULTS = {
 TRIGGERS = ("double", "single")
 BUSY_CURSOR_STYLES = ("spin", "arrow", "off")
 # Phím giữ để dịch vùng màn hình: mã lưu trong cài đặt -> tên hiện cho người dùng.
-HOLD_KEYS = {"shift": "Shift", "rshift": "Shift phải", "ctrl": "Ctrl", "rctrl": "Ctrl phải"}
+HOLD_KEYS = {"shift": "Shift", "rshift": "Shift phải", "ctrl": "Ctrl", "rctrl": "Ctrl phải",
+             "space": "Space (phím cách)"}
 HOLD_MS_CHOICES = (300, 400, 500, 600, 800, 1000, 1500, 2000)
 HOLD_MS_RANGE = (200, 3000)
 OLD_DEFAULT_DOMAIN = "Kỹ thuật"  # mặc định trước bản 1.1.0

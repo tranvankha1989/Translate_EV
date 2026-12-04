@@ -53,7 +53,8 @@ Cài không hỏi (cho quản trị viên): `TranslateVietnam.exe --install-to "
 - Gemini đọc chữ trong ảnh và dịch trong một lượt (cần API key Gemini). Không có key, Gemini hết lượt hoặc lỗi: bộ đọc chữ có sẵn của Windows đọc ảnh rồi Google Dịch / MyMemory dịch (chất lượng thấp hơn; Windows chỉ đọc được ngôn ngữ có gói OCR trên máy, thường là tiếng Anh).
 - Chiều dịch tự nhận: tiếng Việt → tiếng Anh, ngôn ngữ khác → tiếng Việt. Dùng được cả khi đang tắt dịch clipboard. Không đụng tới clipboard.
 - Để không bật nhầm: khung chỉ hiện khi giữ **riêng** Shift. Có bấm phím khác (gõ chữ hoa, Shift+mũi tên để bôi đen, Ctrl+Shift của bộ gõ...), bấm chuột (Shift+bấm để bôi đen) hay lăn chuột trong lúc giữ thì không hiện.
-- Bật / tắt ở ô *Giữ phím để chọn vùng màn hình cần dịch* ở phần **Dịch hình ảnh** của Bảng điều khiển. Cũng ở đó: *Phím giữ* (Shift, Shift phải, Ctrl, Ctrl phải; mặc định Shift) và *Thời gian giữ* (0,3 – 2 giây; mặc định 0,6 giây). Muốn dùng phím tắt thay vì giữ phím: Mở rộng → **Phím tắt** → *Dịch vùng màn hình*.
+- Bật / tắt ở ô *Giữ phím để chọn vùng màn hình cần dịch* ở phần **Dịch hình ảnh** của Bảng điều khiển. Cũng ở đó: *Phím giữ* (Shift, Shift phải, Ctrl, Ctrl phải, Space; mặc định Shift) và *Thời gian giữ* (0,3 – 2 giây; mặc định 0,6 giây). Muốn dùng phím tắt thay vì giữ phím: Mở rộng → **Phím tắt** → *Dịch vùng màn hình*.
+- Chọn phím giữ là Space: app tạm giữ phím Space lại nên giữ Space không cuộn trang web / PDF và không gõ thêm dấu cách. Nhấn Space bình thường vẫn gõ dấu cách, chỉ là dấu cách hiện lúc nhả phím; gõ nhanh (phím đè nhau) vẫn đúng thứ tự. Đang nhấn Shift / Ctrl / Alt / Win thì Space đi qua bình thường (Ctrl+Space, Shift+Space...). Lưu ý: trong game hoặc phần mềm cần giữ Space (nhảy, giữ Space + kéo chuột để kéo trang), nên chọn phím giữ khác.
 
 ## Sửa chính tả, câu văn bằng Ctrl+X
 
