@@ -205,26 +205,26 @@ class KeyHoldTests(unittest.TestCase):
         self.assertFalse(alone("rctrl", {k.VK_CONTROL, k.VK_LCONTROL}))
         self.assertFalse(alone("shift", {k.VK_SHIFT, k.VK_LBUTTON}))
         # Space bị hook giữ lại: Windows không thấy nhấn, hỏi hook
-        with patch.object(keywatch.space_gate, "state", keywatch.SpaceGate.WAITING):
+        with patch.object(keywatch.key_gate, "state", keywatch.KeyGate.WAITING):
             self.assertTrue(alone("space", set()))
             self.assertFalse(alone("space", {k.VK_SHIFT}))
         self.assertFalse(alone("space", {k.VK_SPACE}))
 
 
-class SpaceGateTests(unittest.TestCase):
+class KeyGateTests(unittest.TestCase):
     SPACE, A = keywatch.VK_SPACE, 0x41
     TAG = keywatch.INJECT_TAG
 
     def setUp(self):
         self.now = 0.0
         self.timers = FakeTimers()
-        self.fired, self.sent, self.mods = [], [], False
+        self.fired, self.sent, self.mods = [], [], frozenset()
         self.gate = None
         self.hold = keywatch.KeyHold(key_name="space", start_timer=self.timers,
                                      alone=lambda: self.gate.holding(), clock=lambda: self.now)
         self.hold.enabled = True
         self.hold.on_hold = lambda: self.fired.append(True)
-        self.gate = keywatch.SpaceGate(self.hold, send=self.sent.extend, modifiers_down=lambda: self.mods)
+        self.gate = keywatch.KeyGate(self.hold, send=self.sent.extend, mods_now=lambda: self.mods)
 
     def press(self, vk, down, extra=0):
         return self.gate.on_key(vk, 0x39 if vk == self.SPACE else 0x1E, 0, extra, down)
@@ -265,7 +265,7 @@ class SpaceGateTests(unittest.TestCase):
         self.assertEqual(self.fired, [])
 
     def test_with_modifier_passes_through(self):
-        self.mods = True  # Ctrl+Space, Shift+Space...
+        self.mods = frozenset({"ctrl"})  # Ctrl+Space, Shift+Space...
         self.assertFalse(self.press(self.SPACE, True))
         self.assertFalse(self.press(self.SPACE, False))
         self.timers.fire()
@@ -463,6 +463,130 @@ class RegionFlowTests(unittest.TestCase):
             json.dump({"region_hold_key": "rshift", "region_hold_ms": 1500}, f)
         s = config.Settings(path)
         self.assertEqual((s["region_hold_key"], s["region_hold_ms"]), ("rshift", 1500))
+
+    def test_custom_hold_and_translate_key_settings(self):
+        path = os.path.join(tempfile.mkdtemp(), "config.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"region_hold_key": "custom", "region_hold_custom": "ctrl+alt",
+                       "trigger": "key", "trigger_key": "ctrl+q"}, f)
+        s = config.Settings(path)
+        self.assertEqual((s["region_hold_key"], s["region_hold_custom"], s["trigger"]), ("custom", "ctrl+alt", "key"))
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"region_hold_key": "custom", "region_hold_custom": "win", "trigger": "key"}, f)
+        s = config.Settings(path)
+        self.assertEqual((s["region_hold_key"], s["trigger"]), ("shift", "double"))  # Win riêng, thiếu phím dịch
+
+    def test_controller_sets_custom_hold_key(self):
+        for attr in ("enabled", "key_name", "custom", "seconds"):
+            self.addCleanup(setattr, keywatch.hold, attr, getattr(keywatch.hold, attr))
+        self.addCleanup(setattr, app, "keys_paused", False)
+
+        class Hotkeys:
+            def apply(self, bindings):
+                return {}
+
+        with patch.object(app, "listener_hwnd", None), patch.object(app, "hotkey_manager", Hotkeys()):
+            app.Controller().set_hold_key("custom", "alt")
+            self.assertEqual((keywatch.hold.key_name, keywatch.hold.custom), ("custom", "alt"))
+            app.Controller().pause_keys(True)  # đang ghi phím trong Bảng điều khiển
+            self.assertFalse(keywatch.hold.enabled)
+            with patch.object(app, "register_hotkeys", return_value={}):
+                app.Controller().pause_keys(False)
+            self.assertTrue(keywatch.hold.enabled)
+            app.Controller().set_hold_key("shift")
+        self.assertEqual((self.settings["region_hold_key"], self.settings["region_hold_custom"]), ("shift", ""))
+
+
+class HoldKeysTests(unittest.TestCase):
+    def test_parse_and_display(self):
+        from translate_vietnam import holdkeys as h
+        self.assertEqual(h.parse("ctrl+q"), (frozenset({"ctrl"}), 0x51))
+        self.assertEqual(h.parse("alt+ctrl"), (frozenset({"ctrl", "alt"}), None))
+        self.assertEqual(h.parse("capslock"), (frozenset(), 0x14))
+        self.assertEqual(h.display("shift+ctrl+f8"), "Ctrl + Shift + F8")
+        self.assertEqual(h.display("vkc0"), "`")
+        for bad in ("", "win", "ctrl+q+w", "nope"):
+            with self.assertRaises(ValueError):
+                h.parse(bad)
+
+    def test_recorded_keys_map_to_presets(self):
+        from translate_vietnam import holdkeys as h
+        self.assertEqual(h.from_recorded({"ctrl"}, None, {"ctrl"}), ("rctrl", ""))
+        self.assertEqual(h.from_recorded({"shift"}), ("shift", ""))
+        self.assertEqual(h.from_recorded(set(), 0x20), ("space", ""))
+        self.assertEqual(h.from_recorded({"alt", "ctrl"}), ("custom", "ctrl+alt"))
+        self.assertEqual(h.from_recorded({"ctrl"}, 0x51), ("custom", "ctrl+q"))
+        self.assertEqual(h.label("custom", "ctrl+alt"), "Ctrl + Alt")
+
+
+class CustomHoldTests(unittest.TestCase):
+    ALT, CTRL, Q = keywatch.VK_MENU, keywatch.VK_CONTROL, 0x51
+
+    def make(self, custom):
+        self.timers, self.fired, self.sent, self.masked = FakeTimers(), [], [], []
+        self.mods = frozenset()
+        self.gate = None
+        hold = keywatch.KeyHold(key_name="custom", custom=custom, start_timer=self.timers, clock=lambda: 0.0,
+                                mods_now=lambda: self.mods, alone=lambda: True)
+        hold.enabled = True
+        hold.on_hold = lambda: self.fired.append(True)
+        hold.mask_keys = lambda: self.masked.append(True)
+        self.gate = keywatch.KeyGate(hold, send=self.sent.extend, mods_now=lambda: self.mods)
+        return hold
+
+    def test_modifier_combo_opens_when_all_keys_held(self):
+        hold = self.make("ctrl+alt")
+        self.assertIsNone(hold.gate_target())  # chỉ phím bổ trợ: không cần hook
+        hold.key(self.CTRL, True)
+        self.assertEqual(self.timers.pending, [])  # mới có Ctrl
+        self.mods = frozenset({"ctrl"})
+        hold.key(self.ALT, True)
+        self.timers.fire()
+        self.assertEqual((self.fired, self.masked), ([True], [True]))  # nhả Alt không mở menu
+
+    def test_modifier_combo_with_extra_key_does_not_open(self):
+        hold = self.make("alt")
+        hold.key(self.ALT, True)
+        hold.key(0x09, True)  # Alt+Tab
+        self.timers.fire()
+        self.assertEqual(self.fired, [])
+        self.mods = frozenset({"shift"})
+        hold.key(self.ALT, True)  # Shift+Alt (đổi bộ gõ): không phải tổ hợp đã chọn
+        self.timers.fire()
+        self.assertEqual(self.fired, [])
+
+    def test_main_key_combo_is_held_back(self):
+        hold = self.make("ctrl+q")
+        self.assertEqual(hold.gate_target(), (self.Q, frozenset({"ctrl"})))
+        self.mods = frozenset({"ctrl"})
+        self.assertTrue(self.gate.on_key(self.Q, 0x10, 0, 0, True))  # Ctrl+Q: giữ lại
+        self.assertTrue(self.gate.on_key(self.Q, 0x10, 0, 0, False))  # nhả nhanh: gõ lại Q (Ctrl vẫn giữ)
+        self.assertEqual([(vk, up) for vk, *_, up in self.sent], [(self.Q, False), (self.Q, True)])
+        self.mods = frozenset()
+        self.assertFalse(self.gate.on_key(self.Q, 0x10, 0, 0, True))  # Q không kèm Ctrl: gõ chữ bình thường
+        self.assertFalse(self.gate.on_key(self.Q, 0x10, 0, 0, False))
+        self.mods = frozenset({"ctrl"})
+        self.gate.on_key(self.Q, 0x10, 0, 0, True)
+        self.timers.fire()
+        self.assertEqual(self.fired, [True])
+        self.assertTrue(self.gate.on_key(self.Q, 0x10, 0, 0, False))
+        self.assertEqual(len(self.sent), 2)
+
+
+class TranslateKeyTests(unittest.TestCase):
+    def test_key_trigger_translates_only_after_the_key(self):
+        self.assertEqual(app.classify_copy("key", "x", 10.0, None, 0.0), "ignore")  # Ctrl+C bình thường
+        self.assertEqual(app.classify_copy("key", "x", 10.5, None, 0.0, key_copy_at=10.0), "translate")
+        self.assertEqual(app.classify_copy("key", "x", 12.0, None, 0.0, key_copy_at=10.0), "ignore")
+        self.assertEqual(app.classify_change(app.OFF, "key", False, "x", 10.5, None, 0.0, 10.0), "ignore")
+
+    def test_translate_key_binding_only_when_chosen(self):
+        settings = config.Settings(os.path.join(tempfile.mkdtemp(), "config.json"))
+        with patch.object(app, "settings", settings):
+            settings.update(trigger="double", trigger_key="ctrl+q")
+            self.assertEqual(app.hotkey_bindings()["trigger_key"][0], "")
+            settings.update(trigger="key")
+            self.assertEqual(app.hotkey_bindings()["trigger_key"], ("ctrl+q", app.copy_and_translate))
 
 
 if __name__ == "__main__":

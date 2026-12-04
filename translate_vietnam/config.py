@@ -10,6 +10,8 @@ import os
 import threading
 from ctypes import wintypes
 
+from . import holdkeys
+
 APP_NAME = "Translate Vietnam"
 APP_VERSION = "1.2.1"  # tăng số này trước mỗi lần chạy scripts\release.bat
 UPDATE_REPO = "tranvankha1989/Translate_EV"  # repo GitHub chứa các bản phát hành
@@ -52,7 +54,10 @@ _SECRET_PREFIX = "dpapi:"
 DEFAULTS = {
     "mode": "auto",
     "last_on_mode": "auto",  # chế độ được bật lại khi bấm F10 hoặc bấm trái vào icon
-    "trigger": "double",  # "double": nhấn Ctrl+C hai lần mới dịch; "single": mỗi lần copy đều dịch
+    # "double": nhấn Ctrl+C hai lần mới dịch; "single": mỗi lần copy đều dịch;
+    # "key": bấm phím tự chọn (trigger_key) thì app copy đoạn đang bôi đen rồi dịch
+    "trigger": "double",
+    "trigger_key": "",  # phím dịch tự chọn, cùng dạng phím tắt, ví dụ "f6", "ctrl+q"
     "hotkey_vi": "f8",
     "hotkey_en": "f9",
     "hotkey_toggle": "f10",
@@ -73,7 +78,8 @@ DEFAULTS = {
     # Giữ riêng một phím (mặc định Shift) ~0,6 giây: phủ mờ màn hình, kéo chọn vùng chữ,
     # bản dịch hiện ngay dưới vùng đó.
     "region_on_hold": True,
-    "region_hold_key": "shift",  # phím giữ: một trong HOLD_KEYS
+    "region_hold_key": "shift",  # phím giữ: một trong HOLD_KEYS hoặc "custom"
+    "region_hold_custom": "",  # phím tự ghi khi region_hold_key là "custom", ví dụ "ctrl+alt", "f8"
     "region_hold_ms": 600,  # giữ phím lâu chừng này (mili giây) thì mở khung
     # Cắt từ các app này thì không sửa (code, lệnh, số liệu bảng tính dễ bị làm hỏng).
     "proofread_excluded_apps": ["code.exe", "cursor.exe", "devenv.exe", "pycharm64.exe", "idea64.exe",
@@ -87,11 +93,10 @@ DEFAULTS = {
     "gemini_usage_day": "",  # ngày tính hạn mức (giờ Thái Bình Dương) của bộ đếm bên dưới
     "gemini_usage_count": 0,  # chỉ lưu số lượt, không lưu nội dung
 }
-TRIGGERS = ("double", "single")
+TRIGGERS = ("double", "single", "key")
 BUSY_CURSOR_STYLES = ("spin", "arrow", "off")
 # Phím giữ để dịch vùng màn hình: mã lưu trong cài đặt -> tên hiện cho người dùng.
-HOLD_KEYS = {"shift": "Shift", "rshift": "Shift phải", "ctrl": "Ctrl", "rctrl": "Ctrl phải",
-             "space": "Space (phím cách)"}
+HOLD_KEYS = holdkeys.PRESETS  # thêm "custom": phím người dùng tự ghi (region_hold_custom)
 HOLD_MS_CHOICES = (300, 400, 500, 600, 800, 1000, 1500, 2000)
 HOLD_MS_RANGE = (200, 3000)
 OLD_DEFAULT_DOMAIN = "Kỹ thuật"  # mặc định trước bản 1.1.0
@@ -193,11 +198,13 @@ class Settings:
             if self._data["domain"] == OLD_DEFAULT_DOMAIN:
                 self._data["domain"] = DEFAULTS["domain"]
             self._data["domain_default_migrated"] = True
+        if self._data["trigger"] == "key" and not self._data["trigger_key"]:
+            self._data["trigger"] = DEFAULTS["trigger"]
         if self._data["trigger"] not in TRIGGERS:
             self._data["trigger"] = DEFAULTS["trigger"]
         if self._data["busy_cursor"] not in BUSY_CURSOR_STYLES:
             self._data["busy_cursor"] = DEFAULTS["busy_cursor"]
-        if self._data["region_hold_key"] not in HOLD_KEYS:
+        if not holdkeys.valid(self._data["region_hold_key"], self._data["region_hold_custom"]):
             self._data["region_hold_key"] = DEFAULTS["region_hold_key"]
         if not HOLD_MS_RANGE[0] <= self._data["region_hold_ms"] <= HOLD_MS_RANGE[1]:
             self._data["region_hold_ms"] = DEFAULTS["region_hold_ms"]

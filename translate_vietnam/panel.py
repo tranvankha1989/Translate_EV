@@ -8,6 +8,7 @@ import webbrowser
 from ctypes import wintypes
 from tkinter import messagebox, ttk
 
+from . import holdkeys
 from . import hotkeys
 from . import updater
 from .config import (APP_NAME, APP_VERSION, ASSETS_DIR, AUTHOR_NAME, AUTHOR_ZALO_URL, DESIGN_CREDIT, DOMAINS,
@@ -23,6 +24,14 @@ CURSOR_BY_LABEL = {label: style for style, label in CURSOR_CHOICES}
 LABEL_BY_CURSOR = dict(CURSOR_CHOICES)
 LABEL_BY_MODE = dict(MODE_CHOICES)
 HOLD_KEY_BY_LABEL = {label: key for key, label in HOLD_KEYS.items()}
+HOLD_CUSTOM_LABEL = "Tùy chỉnh (tự ghi phím)…"
+TRIGGER_CUSTOM_LABEL = "Bấm phím tự chọn…"
+# Phím dịch không được chiếm các phím sửa chữ quen thuộc.
+_EDIT_KEYS = {"ctrl+c", "ctrl+x", "ctrl+v", "ctrl+z", "ctrl+y", "ctrl+a", "ctrl+s"}
+# keysym của Tk -> (nhóm phím bổ trợ, phím bên phải)
+_MOD_SYMS = {"Control_L": ("ctrl", False), "Control_R": ("ctrl", True), "Shift_L": ("shift", False),
+             "Shift_R": ("shift", True), "Alt_L": ("alt", False), "Alt_R": ("alt", True),
+             "Win_L": ("win", False), "Win_R": ("win", True), "Super_L": ("win", False), "Super_R": ("win", True)}
 
 
 def hold_ms_label(ms):
@@ -33,7 +42,7 @@ def hold_ms_label(ms):
 HOLD_MS_BY_LABEL = {hold_ms_label(ms): ms for ms in HOLD_MS_CHOICES}
 LABEL_WIDTH = 13  # cột nhãn của các phần trong Bảng điều khiển thẳng hàng nhau
 HOTKEY_NAMES = {"hotkey_toggle": "Bật/tắt dịch", "hotkey_vi": "Sang tiếng Việt", "hotkey_en": "Sang tiếng Anh",
-                "hotkey_region": "Dịch vùng màn hình"}
+                "hotkey_region": "Dịch vùng màn hình", "trigger_key": "Phím dịch"}
 GEMINI_KEY_URL = "https://aistudio.google.com/apikey"
 _MODIFIER_VKS = {0x10, 0x11, 0x12, 0x5B, 0x5C, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5}
 _EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
@@ -99,6 +108,110 @@ class HotkeyEntry(ttk.Entry):
             self.panel.set_status(f"{HOTKEY_NAMES[self.key]}: {hotkeys.display(spec)}")
         self.panel.root.focus_set()  # rời ô -> đăng ký lại phím
         return "break"
+
+
+def chord_text(mods, vk=None):
+    """Phím đang bấm trong hộp ghi phím, ví dụ "Ctrl + Alt + Q"."""
+    parts = [holdkeys.MOD_LABELS[m] for m in holdkeys.MODS if m in mods]
+    if vk is not None:
+        parts.append(holdkeys.display(holdkeys.key_name(vk)))
+    return " + ".join(parts)
+
+
+class KeyRecorder:
+    """Hộp ghi phím: người dùng bấm một phím hoặc tổ hợp phím rồi nhả ra, bấm "Lưu" để dùng.
+
+    accept(nhóm phím bổ trợ, vk phím chính hoặc None, nhóm bấm bên phải) -> (giá trị, chữ hiện, ghi chú);
+    ValueError nếu không dùng được. save(giá trị) -> lời báo lỗi hoặc None.
+    Trong lúc ghi, phím tắt và phím giữ của app tạm tắt để phím đi thẳng vào hộp này.
+    """
+
+    def __init__(self, panel, title, prompt, accept, save, on_close=None):
+        self.panel, self.accept, self.save, self.on_close = panel, accept, save, on_close
+        self.down, self.mods, self.vk, self.right, self.value = set(), set(), None, set(), None
+        root = panel.root
+        self.win = win = tk.Toplevel(root)
+        win.title(title)
+        win.resizable(False, False)
+        win.transient(root)
+        frame = ttk.Frame(win, padding=14)
+        frame.grid(sticky="nsew")
+        frame.columnconfigure(0, weight=1)
+        ttk.Label(frame, text=prompt, wraplength=330, justify="left").grid(row=0, column=0, columnspan=3, sticky="w")
+        self.chord_var = tk.StringVar(value="Đang chờ bạn bấm phím…")
+        tk.Label(frame, textvariable=self.chord_var, font=("Segoe UI", 13, "bold"), relief="groove",
+                 width=26, pady=8).grid(row=1, column=0, columnspan=3, pady=(10, 6), sticky="ew")
+        self.note = ttk.Label(frame, style="Hint.TLabel", wraplength=330, justify="left")
+        self.note.grid(row=2, column=0, columnspan=3, sticky="w")
+        self.save_button = ttk.Button(frame, text="Lưu", command=self._save, state="disabled", takefocus=False)
+        self.save_button.grid(row=3, column=1, pady=(10, 0), padx=(0, 6))
+        ttk.Button(frame, text="Hủy", command=self.close, takefocus=False).grid(row=3, column=2, pady=(10, 0))
+        win.bind("<KeyPress>", self._press)
+        win.bind("<KeyRelease>", self._release)
+        win.protocol("WM_DELETE_WINDOW", self.close)
+        panel.c.pause_keys(True)
+        win.update_idletasks()
+        x = root.winfo_rootx() + max(0, (root.winfo_width() - win.winfo_width()) // 2)
+        y = root.winfo_rooty() + max(0, (root.winfo_height() - win.winfo_height()) // 3)
+        win.geometry(f"+{x}+{y}")
+        win.grab_set()
+        win.focus_force()
+
+    def _press(self, event):
+        key_id = event.keysym or event.keycode
+        if key_id in self.down:
+            return "break"  # Windows tự lặp phím khi đang giữ
+        if not self.down:  # lần bấm mới: ghi lại từ đầu
+            self.mods, self.vk, self.right, self.value = set(), None, set(), None
+            self.save_button.configure(state="disabled")
+        self.down.add(key_id)
+        group = _MOD_SYMS.get(event.keysym)
+        if group is None and event.keycode in holdkeys.MOD_GROUP:
+            group = (holdkeys.MOD_GROUP[event.keycode], False)
+        if group:
+            self.mods.add(group[0])
+            if group[1]:
+                self.right.add(group[0])
+        else:
+            self.vk = event.keycode  # trên Windows, Tk trả về virtual-key code
+        self.chord_var.set(chord_text(self.mods, self.vk))
+        self.note.configure(text="", style="Hint.TLabel")
+        return "break"
+
+    def _release(self, event):
+        self.down.discard(event.keysym or event.keycode)
+        if self.down or not (self.mods or self.vk is not None) or self.value is not None:
+            return "break"
+        try:
+            self.value, shown, note = self.accept(frozenset(self.mods), self.vk, frozenset(self.right))
+        except ValueError as e:
+            self.note.configure(text=f"{e}. Hãy bấm phím khác.", style="Error.TLabel")
+            return "break"
+        self.chord_var.set(shown)
+        self.note.configure(text=note, style="Hint.TLabel")
+        self.save_button.configure(state="normal")
+        self.win.focus_force()
+        return "break"
+
+    def _save(self):
+        if self.value is None:
+            return
+        error = self.save(self.value)
+        if error:
+            self.note.configure(text=error, style="Error.TLabel")
+            self.win.focus_force()
+            return
+        self.close()
+
+    def close(self):
+        try:
+            self.win.grab_release()
+            self.win.destroy()
+        except tk.TclError:
+            pass
+        self.panel.show_hotkey_errors(self.panel.c.pause_keys(False))
+        if self.on_close:
+            self.on_close()
 
 
 class ControlPanel:
@@ -195,10 +308,9 @@ class ControlPanel:
         ttk.Label(text, text="Dịch khi:", width=LABEL_WIDTH).grid(row=1, column=0, sticky="w", pady=3)
         self.trigger_var = tk.StringVar()
         trigger_box = ttk.Combobox(text, textvariable=self.trigger_var, state="readonly", width=26,
-                                   values=[label for _, label in TRIGGER_CHOICES])
+                                   values=[label for _, label in TRIGGER_CHOICES] + [TRIGGER_CUSTOM_LABEL])
         trigger_box.grid(row=1, column=1, sticky="ew", padx=(8, 0), pady=3)
-        trigger_box.bind("<<ComboboxSelected>>",
-                         lambda e: self.c.set_option("trigger", TRIGGER_BY_LABEL[self.trigger_var.get()]))
+        trigger_box.bind("<<ComboboxSelected>>", lambda e: self._trigger_selected())
 
         ttk.Label(text, text="Phím bật/tắt:", width=LABEL_WIDTH).grid(row=2, column=0, sticky="w", pady=3)
         entry = HotkeyEntry(text, self, "hotkey_toggle")
@@ -220,10 +332,9 @@ class ControlPanel:
         ttk.Label(image, text="Phím giữ:", width=LABEL_WIDTH).grid(row=1, column=0, sticky="w", pady=3)
         self.hold_key_var = tk.StringVar()
         self.hold_key_box = ttk.Combobox(image, textvariable=self.hold_key_var, state="readonly", width=26,
-                                         values=list(HOLD_KEYS.values()))
+                                         values=list(HOLD_KEYS.values()) + [HOLD_CUSTOM_LABEL])
         self.hold_key_box.grid(row=1, column=1, sticky="ew", padx=(8, 0), pady=3)
-        self.hold_key_box.bind("<<ComboboxSelected>>", lambda e: self.c.set_option(
-            "region_hold_key", HOLD_KEY_BY_LABEL[self.hold_key_var.get()]))
+        self.hold_key_box.bind("<<ComboboxSelected>>", lambda e: self._hold_key_selected())
 
         ttk.Label(image, text="Thời gian giữ:", width=LABEL_WIDTH).grid(row=2, column=0, sticky="w", pady=3)
         self.hold_ms_var = tk.StringVar()
@@ -486,7 +597,7 @@ class ControlPanel:
 
     def refresh_all(self):
         self.refresh_mode()
-        self.trigger_var.set(LABEL_BY_TRIGGER[self.c.get("trigger")])
+        self._refresh_trigger()
         self.domain_var.set(self.c.get("domain"))
         self.key_var.set(self.c.get("gemini_api_key"))
         backups = self.c.get("gemini_backup_keys")
@@ -495,7 +606,7 @@ class ControlPanel:
         self.model_var.set(model_label(self.c.get("gemini_model")))
         self.email_var.set(self.c.get("mymemory_email"))
         self.cursor_var.set(LABEL_BY_CURSOR.get(self.c.get("busy_cursor"), CURSOR_CHOICES[0][1]))
-        self.hold_key_var.set(HOLD_KEYS.get(self.c.get("region_hold_key"), HOLD_KEYS["shift"]))
+        self._refresh_hold_key()
         self.hold_ms_var.set(hold_ms_label(self.c.get("region_hold_ms")))
         self.refresh_checks()
         for entry in self.hotkey_entries:
@@ -510,6 +621,56 @@ class ControlPanel:
         """Cập nhật các ô tích (ví dụ khi bật / tắt sửa chính tả từ menu khay)."""
         for key, var in self.bool_vars.items():
             var.set(self.c.get(key))
+
+    # ---------- phím tự chọn: dịch chữ, phím giữ ----------
+    def _refresh_trigger(self):
+        trigger = self.c.get("trigger")
+        if trigger == "key":
+            self.trigger_var.set(f"Bấm {hotkeys.display(self.c.get('trigger_key'))}")
+        else:
+            self.trigger_var.set(LABEL_BY_TRIGGER.get(trigger, TRIGGER_CHOICES[0][1]))
+
+    def _refresh_hold_key(self):
+        key = self.c.get("region_hold_key")
+        if key == holdkeys.CUSTOM:
+            self.hold_key_var.set(f"Tự ghi: {holdkeys.display(self.c.get('region_hold_custom'))}")
+        else:
+            self.hold_key_var.set(HOLD_KEYS.get(key, HOLD_KEYS["shift"]))
+
+    def _trigger_selected(self):
+        label = self.trigger_var.get()
+        if label != TRIGGER_CUSTOM_LABEL:
+            self.c.set_option("trigger", TRIGGER_BY_LABEL[label])
+            return
+
+        def accept(mods, vk, _right):
+            if vk is None:
+                raise ValueError("Cần một phím chính: F1–F24, hoặc chữ / số kèm Ctrl, Alt hoặc Win")
+            spec = hotkeys.spec_from_vk(vk, ctrl="ctrl" in mods, alt="alt" in mods, shift="shift" in mods,
+                                        win="win" in mods)
+            if spec in _EDIT_KEYS:
+                raise ValueError(f"{hotkeys.display(spec)} là phím copy / dán / hoàn tác quen thuộc")
+            return spec, hotkeys.display(spec), "Bôi đen chữ rồi bấm phím này: app tự copy và dịch luôn."
+
+        KeyRecorder(self, "Phím dịch", "Bấm phím hoặc tổ hợp phím bạn muốn dùng để dịch (ví dụ F6, Ctrl+Q, "
+                    "Alt+D) rồi nhả ra. Sau này chỉ cần bôi đen chữ rồi bấm phím đó, không cần Ctrl+C.",
+                    accept, self.c.set_trigger_key, on_close=self._refresh_trigger)
+
+    def _hold_key_selected(self):
+        label = self.hold_key_var.get()
+        if label != HOLD_CUSTOM_LABEL:
+            self.c.set_hold_key(HOLD_KEY_BY_LABEL[label])
+            return
+
+        def accept(mods, vk, right):
+            key, custom = holdkeys.from_recorded(mods, vk, right)
+            note = ("Nhấn nhanh phím này vẫn dùng bình thường (phím được gõ lúc nhả ra)."
+                    if key == "space" or (key == holdkeys.CUSTOM and holdkeys.parse(custom)[1] is not None) else "")
+            return (key, custom), holdkeys.label(key, custom), note
+
+        KeyRecorder(self, "Phím giữ", "Bấm và giữ phím hoặc tổ hợp phím bạn muốn dùng (ví dụ Alt, Ctrl+Alt, F8, "
+                    "Caps Lock) rồi nhả ra. Sau này giữ phím đó để chọn vùng màn hình cần dịch.",
+                    accept, lambda value: self.c.set_hold_key(*value), on_close=self._refresh_hold_key)
 
     def _sync_region_state(self):
         """Tắt "Giữ phím để chọn vùng" thì hai ô Phím giữ / Thời gian giữ mờ đi."""
@@ -855,12 +1016,13 @@ class ControlPanel:
         region_key = self.c.get("hotkey_region")
         region_line = (f"• {hotkeys.display(region_key)}: chọn vùng màn hình để dịch (như giữ phím).\n"
                        if region_key else "")
-        hold_key = HOLD_KEYS.get(self.c.get("region_hold_key"), HOLD_KEYS["shift"])
+        hold_key = holdkeys.label(self.c.get("region_hold_key"), self.c.get("region_hold_custom"))
         hold_time = hold_ms_label(self.c.get("region_hold_ms"))
         messagebox.showinfo(f"Hướng dẫn – {APP_NAME}", (
             "Cách dùng:\n"
             "1. Bôi đen văn bản và nhấn nhanh Ctrl+C hai lần. Copy một lần là copy bình thường, "
-            "không dịch. (Nếu chọn \"Dịch khi: Mỗi lần copy\" thì chỉ cần nhấn một lần.)\n"
+            "không dịch. (Nếu chọn \"Dịch khi: Mỗi lần copy\" thì chỉ cần nhấn một lần; chọn \"Bấm phím "
+            "tự chọn\" thì bôi đen rồi bấm phím đó, app tự copy và dịch.)\n"
             "2. Chờ icon ở khay hệ thống tô xanh đủ 100%: clipboard lúc này là bản dịch.\n"
             "3. Nhấn Ctrl+V để dán bản dịch.\n\n"
             "Dịch vùng màn hình (file PDF không cho copy, PDF scan, ảnh, phần mềm...):\n"
@@ -871,8 +1033,9 @@ class ControlPanel:
             "rồi kéo đi chỗ khác.\n"
             "Gemini đọc và dịch chữ trong ảnh (1 lượt mỗi lần). Gemini hết lượt: Windows đọc chữ rồi "
             "Google Dịch dịch. Bật / tắt, đổi phím giữ và thời gian giữ ở phần \"Dịch hình ảnh\" "
-            "trong Bảng điều khiển. Nếu chọn phím Space: giữ Space không cuộn trang hay gõ thêm "
-            "dấu cách; nhấn Space bình thường vẫn gõ dấu cách (lúc nhả phím).\n\n"
+            "trong Bảng điều khiển; chọn \"Tùy chỉnh\" để tự ghi một phím hoặc tổ hợp phím (Alt, Ctrl+Alt, "
+            "F8...). Phím giữ là Space hoặc phím có chữ: giữ phím không gõ thêm chữ hay cuộn trang; nhấn "
+            "nhanh vẫn gõ bình thường (lúc nhả phím).\n\n"
             "Sửa chính tả, câu văn (cần API key Gemini):\n"
             "1. Bôi đen đoạn văn và nhấn Ctrl+X.\n"
             "2. Chờ icon ở khay hệ thống hiện chữ S màu cam và tô xanh đủ 100%.\n"

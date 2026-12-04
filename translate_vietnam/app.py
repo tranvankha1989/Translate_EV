@@ -25,6 +25,7 @@ from PIL import Image
 
 from . import busycursor
 from . import filters
+from . import holdkeys
 from . import hotkeys
 from . import icons
 from . import installer
@@ -34,7 +35,7 @@ from . import proofreader
 from . import selection
 from . import translator
 from . import updater
-from .config import APP_NAME, APP_VERSION, HOLD_KEYS, Settings, config_dir, model_label
+from .config import APP_NAME, APP_VERSION, Settings, config_dir, model_label
 from .translator import TranslationCancelled, is_vietnamese, translate
 
 OFF, AUTO, TO_VI, TO_EN = "off", "auto", "vi", "en"
@@ -44,9 +45,9 @@ MODE_LABEL = {OFF: "Tắt", AUTO: "Tự động", TO_VI: "Sang Việt", TO_EN: "
 # Khi chạy từ mã nguồn: thư mục dự án chứa app.py (file khởi chạy) và app.log.
 SOURCE_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LAUNCHER = os.path.join(SOURCE_ROOT, "app.py")
-HOTKEY_KEYS = ("hotkey_vi", "hotkey_en", "hotkey_toggle", "hotkey_region")
+HOTKEY_KEYS = ("hotkey_vi", "hotkey_en", "hotkey_toggle", "hotkey_region", "trigger_key")
 HOTKEY_NAMES = {"hotkey_vi": "Sang tiếng Việt", "hotkey_en": "Sang tiếng Anh", "hotkey_toggle": "Bật/tắt dịch",
-                "hotkey_region": "Dịch vùng màn hình"}
+                "hotkey_region": "Dịch vùng màn hình", "trigger_key": "Phím dịch"}
 REGION_MAX_SIDE = 2400  # ảnh vùng chọn lớn hơn thì thu nhỏ trước khi gửi Gemini (vẫn đủ nét để đọc)
 OCR_MIN_SIDE = 1000  # ảnh nhỏ hơn thì phóng to gấp đôi cho bộ đọc chữ của Windows đọc chính xác hơn
 MAX_WORKERS = 3
@@ -54,6 +55,7 @@ ERROR_NOTICE_INTERVAL = 600  # giây tối thiểu giữa hai lần báo "không
 # Ctrl+C hai lần: hai lần copy cùng nội dung cách nhau trong khoảng này mới dịch.
 # Dưới DOUBLE_COPY_MIN là một app tự ghi clipboard hai lần cho một lần copy, không phải người bấm.
 DOUBLE_COPY_MIN, DOUBLE_COPY_MAX = 0.06, 0.6
+KEY_COPY_WINDOW = 1.5  # giây: clipboard đổi trong khoảng này sau khi bấm phím dịch mới dịch
 DEBOUNCE_SECONDS = 0.35  # "Mỗi lần copy": copy liên tiếp nhanh thì chỉ dịch lần cuối
 CUT_DEBOUNCE = 0.2  # app ghi clipboard hai lần cho một lần cắt: chỉ sửa một lần
 # Giữ kết nối tới Gemini: đo 24/11/2026 máy chủ giữ kết nối bỏ không 3–5 phút; 60 giây để dư
@@ -123,6 +125,8 @@ clipboard_dirty = False
 last_internal_text = None
 last_copy_text = None  # lần copy trước, để nhận ra Ctrl+C hai lần
 last_copy_at = 0.0
+key_copy_at = float("-inf")  # lúc app gõ Ctrl+C cho phím dịch tự chọn
+keys_paused = False  # đang ghi phím trong Bảng điều khiển: tạm tắt phím giữ
 active_job = None
 busy_workers = 0
 retry_at = 0.0
@@ -536,8 +540,11 @@ def translation_worker():
         wake.set()
 
 
-def classify_copy(trigger, text, now, previous_text, previous_at):
-    """Một lần copy mới: "debounce" (dịch sau một chút), "translate" (dịch ngay) hoặc "record" (chờ lần 2)."""
+def classify_copy(trigger, text, now, previous_text, previous_at, key_copy_at=float("-inf")):
+    """Một lần copy mới: "debounce" (dịch sau một chút), "translate" (dịch ngay), "record" (chờ lần 2)
+    hoặc "ignore" (dịch bằng phím tự chọn: copy bình thường thì không dịch)."""
+    if trigger == "key":
+        return "translate" if 0 <= now - key_copy_at <= KEY_COPY_WINDOW else "ignore"
     if trigger == "single":
         return "debounce"
     if (text is not None and text == previous_text
@@ -546,19 +553,20 @@ def classify_copy(trigger, text, now, previous_text, previous_at):
     return "record"
 
 
-def classify_change(current_mode, trigger, is_cut, text, now, previous_text, previous_at):
+def classify_change(current_mode, trigger, is_cut, text, now, previous_text, previous_at,
+                    key_copy_at=float("-inf")):
     """Clipboard vừa đổi: "proofread" (vừa Ctrl+X), "debounce" / "translate" / "record" (xem
     classify_copy) hoặc "ignore" (đang tắt dịch và không phải cắt)."""
     if is_cut and text and any(char.isalpha() for char in text):
         return "proofread"  # cắt file trong Explorer, cắt ảnh...: không có chữ, không sửa
     if current_mode == OFF:
         return "ignore"
-    return classify_copy(trigger, text, now, previous_text, previous_at)
+    return classify_copy(trigger, text, now, previous_text, previous_at, key_copy_at)
 
 
 def watcher():
     global seen_sequence, pending, pending_task, active_job, busy_workers, retry_at, clipboard_dirty
-    global last_internal_text, last_copy_text, last_copy_at
+    global last_internal_text, last_copy_text, last_copy_at, key_copy_at
     for _ in range(MAX_WORKERS):
         threading.Thread(target=translation_worker, daemon=True).start()
     while True:
@@ -590,7 +598,7 @@ def watcher():
                         now = time.monotonic()
                         is_cut = proofread_on and keywatch.cut_pending(now)
                         action = classify_change(mode, settings["trigger"], is_cut, current_text, now,
-                                                 last_copy_text, last_copy_at)
+                                                 last_copy_text, last_copy_at, key_copy_at)
                         pending_task = None
                         if action == "proofread":
                             pending, pending_task, retry_at = False, PROOFREAD, now + CUT_DEBOUNCE
@@ -599,6 +607,7 @@ def watcher():
                             pending, retry_at = False, now + DEBOUNCE_SECONDS
                         elif action == "translate":
                             pending, retry_at = False, 0
+                            key_copy_at = float("-inf")
                             last_copy_text = None  # lần bấm thứ ba bắt đầu lượt đếm mới
                         elif action == "record":
                             pending = None  # copy bình thường; chờ xem có Ctrl+C lần hai không
@@ -720,10 +729,12 @@ def apply_keywatch():
     """Nghe bàn phím chỉ khi bật sửa chính tả (Ctrl+X) hoặc giữ phím để dịch vùng màn hình
     (việc đăng ký chạy trên luồng cửa sổ ẩn)."""
     keywatch.hold.key_name = settings["region_hold_key"]
+    keywatch.hold.custom = settings["region_hold_custom"]
     keywatch.hold.seconds = settings["region_hold_ms"] / 1000
-    keywatch.hold.enabled = bool(settings["region_on_hold"])
+    region_on = bool(settings["region_on_hold"]) and not keys_paused
+    keywatch.hold.enabled = region_on
     if listener_hwnd:
-        enabled = settings["proofread_on_cut"] or settings["region_on_hold"]
+        enabled = settings["proofread_on_cut"] or region_on
         user32.PostMessageW(listener_hwnd, WM_KEYWATCH, int(bool(enabled)), 0)
 
 
@@ -749,6 +760,21 @@ def toggle_off(*_):
 def switch_to(m):
     """F8/F9: chuyển chế độ (icon đổi V/E) và dịch luôn clipboard hiện tại."""
     change_mode(m, manual=True)
+
+
+def copy_and_translate():
+    """Phím dịch tự chọn: copy đoạn đang bôi đen (app gõ Ctrl+C) rồi dịch ngay khi clipboard đổi."""
+    global key_copy_at
+    if current_mode() == OFF:
+        return
+    # Chờ người dùng nhả Alt / Shift / Win của phím dịch, nếu không Ctrl+C thành Ctrl+Alt+C...
+    deadline = time.monotonic() + 1.0
+    while time.monotonic() < deadline and any(keywatch._down(vk) for vk in (
+            keywatch.VK_MENU, keywatch.VK_SHIFT, keywatch.VK_LWIN, keywatch.VK_RWIN)):
+        time.sleep(0.02)
+    with tray_lock:
+        key_copy_at = time.monotonic()
+    keywatch.send_copy()
 
 
 def copy_quick_result(text):
@@ -822,8 +848,8 @@ def translate_region(box, image):
     except TranslationCancelled:
         return
     except translator.NoTextFound:
-        show(f"Không thấy chữ trong vùng đã chọn. Giữ {HOLD_KEYS[settings['region_hold_key']]} rồi kéo khung "
-             "bao quanh đoạn chữ cần dịch.")
+        hold_key = holdkeys.label(settings["region_hold_key"], settings["region_hold_custom"])
+        show(f"Không thấy chữ trong vùng đã chọn. Giữ {hold_key} rồi kéo khung bao quanh đoạn chữ cần dịch.")
         return
     except ocr.OcrError as e:
         log(f"Dịch vùng màn hình: {e}")
@@ -857,6 +883,7 @@ def hotkey_bindings():
         "hotkey_en": (settings["hotkey_en"], lambda: switch_to(TO_EN)),
         "hotkey_toggle": (settings["hotkey_toggle"], toggle_off),
         "hotkey_region": (settings["hotkey_region"], start_region_pick),
+        "trigger_key": (settings["trigger_key"] if settings["trigger"] == "key" else "", copy_and_translate),
     }
 
 
@@ -1011,8 +1038,10 @@ class Controller:
             set_proofread(value)
             return
         settings.update(**{key: value})
-        if key in ("region_on_hold", "region_hold_key", "region_hold_ms"):
+        if key in ("region_on_hold", "region_hold_key", "region_hold_custom", "region_hold_ms"):
             apply_keywatch()
+        if key == "trigger":
+            register_hotkeys()
         if key == "autostart":
             apply_autostart(value, force=True)
         elif key == "mymemory_email":
@@ -1032,6 +1061,8 @@ class Controller:
 
     def set_hotkey(self, key, spec):
         for other in HOTKEY_KEYS:
+            if other == "trigger_key" and settings["trigger"] != "key":
+                continue  # phím dịch cũ không còn dùng
             if other != key and spec and settings[other] == spec:
                 return f"Phím {hotkeys.display(spec)} đang dùng cho “{HOTKEY_NAMES[other]}”."
         settings.update(**{key: spec})
@@ -1039,6 +1070,32 @@ class Controller:
 
     def suspend_hotkeys(self):
         hotkey_manager.apply({})
+
+    def set_hold_key(self, key, custom=""):
+        """Phím giữ để dịch vùng màn hình (phím có sẵn hoặc "custom" kèm phím tự ghi)."""
+        settings.update(region_hold_key=key, region_hold_custom=custom if key == holdkeys.CUSTOM else "")
+        apply_keywatch()
+
+    def set_trigger_key(self, spec):
+        """Dịch khi bấm phím tự chọn. Trả về lời báo lỗi hoặc None."""
+        error = self.set_hotkey("trigger_key", spec)
+        if error:
+            return error
+        settings.update(trigger="key")
+        errors = register_hotkeys()
+        if "trigger_key" in errors:
+            return f"Phím {hotkeys.display(spec)} {errors['trigger_key']}."
+        return None
+
+    def pause_keys(self, paused):
+        """Đang ghi phím trong Bảng điều khiển: tạm nhả phím tắt và tắt phím giữ, ghi xong bật lại."""
+        global keys_paused
+        keys_paused = bool(paused)
+        apply_keywatch()
+        if paused:
+            hotkey_manager.apply({})
+            return {}
+        return register_hotkeys()
 
     def resume_hotkeys(self):
         return register_hotkeys()

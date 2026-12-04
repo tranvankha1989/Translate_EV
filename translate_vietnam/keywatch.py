@@ -7,10 +7,10 @@ App chỉ ghi lại thời điểm nhấn Ctrl+X, Ctrl+C và lúc giữ / nhả 
 nào khác, và chỉ đăng ký nghe khi tính năng sửa chính tả hoặc giữ phím để dịch đang bật.
 Chuột chỉ được nghe trong lúc đang giữ phím (để Shift+lăn chuột, Shift+bấm chuột không mở khung).
 
-Riêng phím giữ là Space: chỉ nghe thì lúc giữ Space trang web / PDF sẽ cuộn đi và ô đang gõ
-có thêm dấu cách. Vì vậy khi chọn Space (và chỉ khi đó) app đặt thêm một hook bàn phím: tạm giữ
-lại phím Space, nhả nhanh thì gõ lại một dấu cách, gõ phím khác trong lúc giữ thì gõ dấu cách
-trước rồi tới phím đó, giữ đủ lâu thì mở khung và bỏ phím Space đó.
+Riêng phím giữ có phím chính (Space, hoặc phím tự ghi như F8, Ctrl+Q): chỉ nghe thì lúc giữ Space
+trang web / PDF sẽ cuộn đi, ô đang gõ có thêm dấu cách / chữ. Vì vậy khi chọn các phím này (và chỉ
+khi đó) app đặt thêm một hook bàn phím: tạm giữ lại phím chính, nhả nhanh thì gõ lại phím đó, gõ phím
+khác trong lúc giữ thì gõ phím chính trước rồi tới phím đó, giữ đủ lâu thì mở khung và bỏ phím đó.
 """
 import ctypes
 import os
@@ -18,7 +18,9 @@ import threading
 import time
 from ctypes import wintypes
 
-user32 = ctypes.WinDLL("user32", use_last_error=True)
+from . import holdkeys
+
+user32 =ctypes.WinDLL("user32", use_last_error=True)
 
 WM_INPUT = 0x00FF
 RIDEV_REMOVE = 0x00000001
@@ -35,7 +37,6 @@ VK_LBUTTON, VK_RBUTTON, VK_MBUTTON = 0x01, 0x02, 0x04
 VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN = 0x10, 0x11, 0x12, 0x5B, 0x5C
 VK_LSHIFT, VK_RSHIFT, VK_LCONTROL, VK_RCONTROL = 0xA0, 0xA1, 0xA2, 0xA3
 VK_C, VK_X, VK_INSERT, VK_SPACE, VK_PACKET = 0x43, 0x58, 0x2D, 0x20, 0xE7
-SC_SPACE = 0x39
 CUT_WINDOW = 2.0  # giây: clipboard đổi trong khoảng này sau Ctrl+X mới tính là cắt
 HOLD_SECONDS = 0.6  # giữ riêng phím giữ lâu chừng này thì mở khung chọn vùng màn hình
 # Phím giữ (tên giống config.HOLD_KEYS): virtual key, chỉ tính phím bên phải.
@@ -54,6 +55,7 @@ LLKHF_EXTENDED, LLKHF_INJECTED, LLKHF_UP = 0x01, 0x10, 0x80
 INPUT_KEYBOARD = 1
 KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE = 0x0001, 0x0002, 0x0004
 INJECT_TAG = 0x54564E53  # đánh dấu phím app tự gõ lại, để hook cho qua
+VK_MASK = 0xE8  # phím không gán: gõ để nhả Alt / Win không mở menu / Start
 
 
 class RAWINPUTDEVICE(ctypes.Structure):
@@ -212,12 +214,25 @@ def _foreground_is_own_app():
     return pid.value == _OWN_PID
 
 
+def _mods_now():
+    """Các nhóm phím bổ trợ đang nhấn: {"ctrl", "alt", "shift", "win"}."""
+    return frozenset(group for group, vks in (("ctrl", (VK_CONTROL,)), ("alt", (VK_MENU,)), ("shift", (VK_SHIFT,)),
+                                              ("win", (VK_LWIN, VK_RWIN))) if any(_down(vk) for vk in vks))
+
+
 def _key_alone(name):
     """Lúc này chỉ có phím giữ name đang được nhấn: không kèm phím bổ trợ khác hay nút chuột."""
+    if any(_down(vk) for vk in (VK_LBUTTON, VK_RBUTTON, VK_MBUTTON)):
+        return False
+    if name == holdkeys.CUSTOM:
+        combo = hold.combo()
+        if not combo:
+            return False
+        mods, key = combo
+        return _mods_now() == mods and (key is None or key_gate.holding())
     held, excluded = _HOLD_STATE.get(name, _HOLD_STATE["shift"])
-    held_now = space_gate.holding() if held is None else _down(held)
-    return held_now and not any(
-        _down(vk) for vk in excluded + (VK_MENU, VK_LWIN, VK_RWIN, VK_LBUTTON, VK_RBUTTON, VK_MBUTTON))
+    held_now = key_gate.holding() if held is None else _down(held)
+    return held_now and not any(_down(vk) for vk in excluded + (VK_MENU, VK_LWIN, VK_RWIN))
 
 
 def _start_timer(seconds, fn):
@@ -234,16 +249,20 @@ class KeyHold:
     Mỗi lần giữ phím chỉ gọi on_hold một lần.
     """
 
-    def __init__(self, *, key_name="shift", seconds=HOLD_SECONDS, start_timer=None, alone=None,
-                 clock=time.monotonic):
+    def __init__(self, *, key_name="shift", custom="", seconds=HOLD_SECONDS, start_timer=None, alone=None,
+                 clock=time.monotonic, mods_now=None):
         self.enabled = False
         self.on_hold = None
         self.watch_mouse = None  # hàm(bool): nghe chuột chỉ trong lúc đang giữ phím
+        self.mask_keys = None  # hàm(): gõ phím "che" để nhả Alt / Win không mở menu (phím tùy chỉnh)
         self.key_name = key_name  # đổi được lúc đang chạy (cài đặt "Phím giữ")
+        self.custom = custom  # phím tự ghi khi key_name là "custom", ví dụ "ctrl+alt", "f8"
         self.seconds = seconds
         self._start_timer = start_timer or _start_timer
         self._alone = alone or (lambda: _key_alone(self.key_name))
         self._clock = clock
+        self._mods_now = mods_now or _mods_now
+        self._parsed = (None, None)
         self._lock = threading.Lock()
         self._token = 0
         self._holding = False
@@ -259,14 +278,55 @@ class KeyHold:
     def spoiled(self):
         return self._spoiled and not self._fired
 
+    def combo(self):
+        """Phím tùy chỉnh: (nhóm phím bổ trợ, virtual key của phím chính hoặc None); None nếu không dùng."""
+        if self.key_name != holdkeys.CUSTOM:
+            return None
+        spec, parsed = self._parsed
+        if spec != self.custom:
+            try:
+                parsed = holdkeys.parse(self.custom)
+            except ValueError:
+                parsed = None
+            self._parsed = (self.custom, parsed)
+        return parsed
+
+    def gate_target(self):
+        """Phím chính hook phải giữ lại (Space, hoặc phím chính của phím tùy chỉnh): (vk, nhóm phím bổ trợ)."""
+        if self.key_name == "space":
+            return VK_SPACE, frozenset()
+        combo = self.combo()
+        if combo and combo[1] is not None:
+            return combo[1], combo[0]
+        return None
+
+    def _is_hold_key(self, vk, down, right):
+        if self.key_name != holdkeys.CUSTOM:
+            hold_vk, right_only = HOLD_KEY_VK.get(self.key_name, HOLD_KEY_VK["shift"])
+            return vk == hold_vk and (right or not right_only)
+        combo = self.combo()
+        if not combo:
+            return False
+        mods, key = combo
+        if key is not None:
+            return vk == key
+        group = holdkeys.MOD_GROUP.get(vk)
+        if group not in mods:
+            return False
+        if not down:
+            return True  # nhả một phím của tổ hợp
+        now = set(self._mods_now())
+        now.add(group)
+        return now == mods  # đủ các phím của tổ hợp, không thừa phím bổ trợ nào
+
     def key(self, vk, down, right=False):
         if not self.enabled:
             return
         watch = token = None
-        hold_vk, right_only = HOLD_KEY_VK.get(self.key_name, HOLD_KEY_VK["shift"])
+        is_hold_key = self._is_hold_key(vk, down, right)
         with self._lock:
             now = self._clock()
-            if vk == hold_vk and (right or not right_only):
+            if is_hold_key:
                 repeat = down and self._holding and now - self._last_press < 1.5
                 self._last_press = now
                 if repeat:
@@ -298,8 +358,13 @@ class KeyHold:
             ready = self.enabled and self._holding and not self._spoiled and token == self._token
             if ready:
                 self._spoiled = True
-                self._fired = bool(self._alone())  # kiểm tra trong khóa: hook Space đọc fired ngay sau đó
-        if ready and self._fired and self.on_hold:
+                self._fired = bool(self._alone())  # kiểm tra trong khóa: hook đọc fired ngay sau đó
+        if not (ready and self._fired):
+            return
+        combo = self.combo()
+        if combo and combo[0] & {"alt", "win"} and self.mask_keys:
+            self.mask_keys()  # nhả Alt sau đó không mở menu, nhả Win không mở Start
+        if self.on_hold:
             self.on_hold()
 
 
@@ -319,10 +384,6 @@ def _watch_mouse(enabled):
 hold.watch_mouse = _watch_mouse
 
 
-def _modifiers_down():
-    return any(_down(vk) for vk in (VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN))
-
-
 def _send_keys(events):
     """Gõ lại các phím (vk, scan, cờ của hook, dwExtraInfo, nhả phím) theo đúng thứ tự."""
     inputs = (INPUT * len(events))()
@@ -335,25 +396,44 @@ def _send_keys(events):
     user32.SendInput(len(events), inputs, ctypes.sizeof(INPUT))
 
 
-class SpaceGate:
-    """Khi phím giữ là Space: hook bàn phím giữ lại phím Space cho tới khi biết người dùng muốn gì.
+def _mask_keys():
+    _send_keys([(VK_MASK, 0, 0, INJECT_TAG, False), (VK_MASK, 0, 0, INJECT_TAG, True)])
 
-    - Nhả trước khi đủ thời gian giữ: gõ lại một dấu cách (lúc nhả phím).
-    - Nhấn phím khác lúc đang giữ (gõ nhanh, phím đè nhau): gõ dấu cách rồi tới phím đó, đúng thứ tự.
-    - Bấm / lăn chuột lúc đang giữ: lần lặp phím tiếp theo cho Space đi qua như bình thường.
-    - Đang nhấn Shift / Ctrl / Alt / Win (Ctrl+Space đổi bộ gõ...): cho qua, không giữ.
-    - Giữ đủ lâu (khung chọn vùng đã mở): bỏ phím Space đó, không gõ gì.
+
+hold.mask_keys = _mask_keys
+
+
+def send_copy():
+    """Gõ Ctrl+C để copy đoạn đang bôi đen (phím dịch tùy chỉnh). Ctrl đang được giữ thì chỉ gõ C."""
+    c = (VK_C, user32.MapVirtualKeyW(VK_C, 0), 0, INJECT_TAG)
+    ctrl = (VK_LCONTROL, user32.MapVirtualKeyW(VK_LCONTROL, 0), 0, INJECT_TAG)
+    keys = [c + (False,), c + (True,)]
+    if not _down(VK_CONTROL):
+        keys = [ctrl + (False,)] + keys + [ctrl + (True,)]
+    _send_keys(keys)
+
+
+class KeyGate:
+    """Khi phím giữ có phím chính (Space, hoặc phím tùy chỉnh như F8, Ctrl+Q): hook bàn phím giữ lại
+    phím chính cho tới khi biết người dùng muốn gì. Phím chính lấy từ hold.gate_target().
+
+    - Nhả trước khi đủ thời gian giữ: gõ lại phím đó (lúc nhả phím), ví dụ một dấu cách, Ctrl+Q.
+    - Nhấn phím khác lúc đang giữ (gõ nhanh, phím đè nhau): gõ phím chính rồi tới phím đó, đúng thứ tự.
+    - Bấm / lăn chuột lúc đang giữ: lần lặp phím tiếp theo cho phím chính đi qua như bình thường.
+    - Phím bổ trợ đang nhấn khác với tổ hợp đã chọn (Ctrl+Space đổi bộ gõ...): cho qua, không giữ.
+    - Giữ đủ lâu (khung chọn vùng đã mở): bỏ phím đó, không gõ gì.
 
     on_key() chạy trên luồng của hook (luồng cửa sổ ẩn) và trả về True nếu chặn phím.
     """
 
     IDLE, WAITING, PASSED, SWALLOW = range(4)
 
-    def __init__(self, hold_, *, send=None, modifiers_down=None):
+    def __init__(self, hold_, *, send=None, mods_now=None):
         self.hold = hold_
         self._send = send or _send_keys
-        self._modifiers_down = modifiers_down or _modifiers_down
+        self._mods_now = mods_now or _mods_now
         self.state = self.IDLE
+        self._scan = self._flags = 0
 
     def holding(self):
         return self.state == self.WAITING
@@ -361,39 +441,44 @@ class SpaceGate:
     def reset(self):
         self.state = self.IDLE
 
-    def _space(self, flags, up):
-        return VK_SPACE, SC_SPACE, flags & LLKHF_EXTENDED, INJECT_TAG, up
+    def _main(self, vk, up):
+        return vk, self._scan, self._flags & LLKHF_EXTENDED, INJECT_TAG, up
 
     def on_key(self, vk, scan, flags, extra, down):
         if extra == INJECT_TAG:
-            return False  # dấu cách app vừa gõ lại
-        if vk != VK_SPACE:
+            return False  # phím app vừa gõ lại
+        target = self.hold.gate_target()
+        if not target:
+            self.state = self.IDLE
+            return False
+        key, mods = target
+        if vk != key:
             if down and self.state == self.WAITING:
                 self.state = self.PASSED
                 self.hold.key(vk, True)  # phím khác: không mở khung
-                self._send([self._space(0, False), (vk, scan, flags, extra, False)])
+                self._send([self._main(key, False), (vk, scan, flags, extra, False)])
                 return True
             return False
         if down:
             if self.state == self.IDLE:
-                self.state = self.PASSED if self._modifiers_down() else self.WAITING
+                self._scan, self._flags = scan, flags
+                self.state = self.WAITING if self._mods_now() == mods else self.PASSED
             elif self.state == self.WAITING:
                 if self.hold.fired:
                     self.state = self.SWALLOW
                 elif self.hold.spoiled:
-                    self.state = self.PASSED  # phím lặp này thành lần nhấn Space bình thường
-            self.hold.key(VK_SPACE, True)
+                    self.state = self.PASSED  # phím lặp này thành lần nhấn bình thường
+            self.hold.key(key, True)
             return self.state in (self.WAITING, self.SWALLOW)
-        self.hold.key(VK_SPACE, False)  # trước khi xem fired: khung không thể mở sau lúc này
+        self.hold.key(key, False)  # trước khi xem fired: khung không thể mở sau lúc này
         state, self.state = self.state, self.IDLE
         if state == self.WAITING and not self.hold.fired:
-            self._send([self._space(0, False), self._space(0, True)])  # nhấn nhanh: một dấu cách
+            self._send([self._main(key, False), self._main(key, True)])  # nhấn nhanh: gõ lại phím đó
         return state in (self.WAITING, self.SWALLOW)
 
 
-space_gate = SpaceGate(hold)
+key_gate = KeyGate(hold)
 _hook = None
-_hook_proc = None
 
 
 @HOOKPROC
@@ -402,23 +487,23 @@ def _keyboard_hook(code, wparam, lparam):
         if code == 0:
             info = ctypes.cast(lparam, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
             down = wparam in (WM_KEYDOWN, WM_SYSKEYDOWN)
-            if space_gate.on_key(info.vkCode, info.scanCode, info.flags, info.dwExtraInfo, down):
+            if key_gate.on_key(info.vkCode, info.scanCode, info.flags, info.dwExtraInfo, down):
                 return 1
     except Exception:
         pass
     return user32.CallNextHookEx(None, code, wparam, lparam)
 
 
-def _set_space_hook(enabled):
-    """Đặt / gỡ hook giữ phím Space. Gọi trên luồng có vòng nhận message (cửa sổ ẩn)."""
+def _set_gate_hook(enabled):
+    """Đặt / gỡ hook giữ phím chính của phím giữ (Space, F8, Ctrl+Q...). Gọi trên luồng có vòng nhận message (cửa sổ ẩn)."""
     global _hook
     if enabled and not _hook:
-        space_gate.reset()
+        key_gate.reset()
         _hook = user32.SetWindowsHookExW(WH_KEYBOARD_LL, _keyboard_hook, _kernel32.GetModuleHandleW(None), 0)
     elif not enabled and _hook:
         user32.UnhookWindowsHookEx(_hook)
         _hook = None
-        space_gate.reset()
+        key_gate.reset()
     return bool(_hook) == bool(enabled)
 
 
@@ -432,7 +517,8 @@ def handle_raw_input(lparam):
             hold.mouse(event[1])
             return
         _, vk, down, right = event
-        if not (_hook and vk == VK_SPACE):  # Space: hook đã báo cho hold
+        target = hold.gate_target() if _hook else None
+        if not (target and vk == target[0]):  # phím hook giữ lại: hook đã báo cho hold
             hold.key(vk, down, right)
         if not down:
             return
@@ -454,5 +540,5 @@ def set_listening(hwnd, enabled) -> bool:
     if not enabled:
         consume_cut()
         _watch_mouse(False)
-    ok = _set_space_hook(bool(_listen_hwnd) and hold.enabled and hold.key_name == "space") and ok
+    ok = _set_gate_hook(bool(_listen_hwnd) and hold.enabled and hold.gate_target() is not None) and ok
     return ok
