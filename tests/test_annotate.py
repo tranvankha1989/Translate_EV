@@ -298,5 +298,17 @@ class EraserTests(unittest.TestCase):
         self.assertEqual(self.ed.tool, annotate.DEFAULT_TOOL)
 
 
+
+class NoConsoleFlashTests(unittest.TestCase):
+    def test_windows_version_is_read_without_running_cmd(self):
+        import platform
+        import subprocess
+        import sys
+        import translate_vietnam  # noqa: F401  (vá platform khi nạp package)
+        with patch.object(subprocess, "Popen", side_effect=AssertionError("không được chạy cmd")):
+            release, version, _, _ = platform.win32_ver()
+        self.assertEqual(version, "{}.{}.{}".format(*sys.getwindowsversion().platform_version))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -13,7 +13,7 @@ from ctypes import wintypes
 from . import holdkeys
 
 APP_NAME = "Translate Vietnam"
-APP_VERSION = "1.3.1"  # tăng số này trước mỗi lần chạy scripts\release.bat
+APP_VERSION = "1.3.2"  # tăng số này trước mỗi lần chạy scripts\release.bat
 UPDATE_REPO = "tranvankha1989/Translate_EV"  # repo GitHub chứa các bản phát hành
 AUTHOR_NAME = "Trần Văn Kha"
 DESIGN_CREDIT = "Design by KhaTran"  # dòng nhỏ cạnh tên app trên Bảng điều khiển
