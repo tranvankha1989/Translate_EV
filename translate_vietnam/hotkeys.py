@@ -272,6 +272,7 @@ class KeyCapture:
     def __init__(self, is_own_foreground):
         self.events = SimpleQueue()
         self._is_own = is_own_foreground
+        self._held = set()  # phím đang nhấn của tổ hợp đang ghi
         self._proc = HOOKPROC(self._hook_proc)
         self._thread_id = None
         self.active = False
@@ -279,12 +280,27 @@ class KeyCapture:
         threading.Thread(target=self._loop, args=(ready,), daemon=True).start()
         ready.wait(2)
 
+    def wants(self, vk, down, own):
+        """Có giữ phím này cho hộp ghi phím không. Tổ hợp đã bắt đầu trong hộp thì giữ tới khi nhả hết phím,
+        kể cả khi cửa sổ khác (ví dụ Snipping Tool) nhảy lên giữa chừng."""
+        if down:
+            if own or self._held:
+                self._held.add(vk)
+                return True
+            return False
+        if vk in self._held:
+            self._held.discard(vk)
+            return True
+        return own
+
     def _hook_proc(self, code, wparam, lparam):
         try:
-            if code == 0 and self._is_own():
+            if code == 0:
                 info = ctypes.cast(lparam, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
-                self.events.put((info.vkCode, wparam in (WM_KEYDOWN, WM_SYSKEYDOWN)))
-                return 1
+                down = wparam in (WM_KEYDOWN, WM_SYSKEYDOWN)
+                if self.wants(info.vkCode, down, self._is_own()):
+                    self.events.put((info.vkCode, down))
+                    return 1
         except Exception:
             pass
         return user32.CallNextHookEx(None, code, wparam, lparam)

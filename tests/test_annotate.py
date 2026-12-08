@@ -227,5 +227,76 @@ class WinComboTests(unittest.TestCase):
         self.assertEqual(r.accepted, [(frozenset({"win", "shift"}), 0x41, frozenset({"win"}))])
 
 
+class KeyCaptureTests(unittest.TestCase):
+    def test_combo_started_in_recorder_is_kept_when_focus_moves(self):
+        from translate_vietnam import hotkeys
+        capture = hotkeys.KeyCapture.__new__(hotkeys.KeyCapture)
+        capture._held = set()
+        self.assertTrue(capture.wants(0x5B, True, own=True))  # Win trong hộp ghi phím
+        self.assertTrue(capture.wants(0xA0, True, own=False))  # cửa sổ khác vừa nhảy lên: vẫn giữ
+        self.assertTrue(capture.wants(0x53, True, own=False))
+        for vk in (0x53, 0xA0, 0x5B):
+            self.assertTrue(capture.wants(vk, False, own=False))
+        self.assertFalse(capture.wants(0x41, True, own=False))  # đã nhả hết: phím ở app khác đi qua
+
+
+class ToolbarPlacementTests(unittest.TestCase):
+    WORK = (0, 0, 1920, 1040)
+
+    def test_above_image_centered(self):
+        self.assertEqual(annotate.toolbar_position((400, 300, 1100, 600), (600, 44), self.WORK, 8),
+                         (450, 248))
+
+    def test_below_when_no_room_above_then_inside(self):
+        self.assertEqual(annotate.toolbar_position((400, 10, 1100, 600), (600, 44), self.WORK, 8), (450, 608))
+        self.assertEqual(annotate.toolbar_position((0, 0, 1920, 1040), (600, 44), self.WORK, 8), (660, 8))
+
+    def test_kept_on_screen(self):
+        self.assertEqual(annotate.toolbar_position((0, 300, 100, 400), (600, 44), self.WORK, 8)[0], 8)
+
+
+class EraserTests(unittest.TestCase):
+    def setUp(self):
+        import tkinter as tk
+        self.root = tk.Tk()
+        self.root.withdraw()
+        self.addCleanup(self.root.destroy)
+        self.ed = annotate.Editor(self.root, Image.new("RGB", (300, 200), "white"), (100, 100, 400, 300))
+        self.ed.scale = 1.0
+        for kind, a, b in (("rect", (20, 20), (120, 100)), ("line", (20, 150), (250, 150))):
+            self.ed.set_tool(kind)
+            self.ed.current = Shape(kind, "#ff0000", 4, [a, b])
+            self.ed._redraw_current()
+            self.ed._release(None)
+
+    def kinds(self):
+        return [s.kind for s in self.ed.shapes]
+
+    def test_click_on_stroke_erases_it_and_undo_restores(self):
+        self.ed._erase_at(70, 70)  # trong lòng khung, không trúng nét: không xóa
+        self.assertEqual(self.kinds(), ["rect", "line"])
+        self.ed._erase_at(120, 60)  # trúng cạnh phải của khung
+        self.assertEqual(self.kinds(), ["line"])
+        self.ed._erase_at(200, 152)
+        self.assertEqual(self.kinds(), [])
+        self.ed.undo()
+        self.assertEqual(self.kinds(), ["line"])
+        self.ed.undo()
+        self.assertEqual(self.kinds(), ["rect", "line"])  # trở lại đúng thứ tự cũ
+        self.assertFalse(self.ed.copied)
+
+    def test_erased_shapes_are_not_copied(self):
+        self.ed._erase_at(200, 152)
+        out = self.ed.result()
+        self.assertEqual(out.getpixel((200, 150)), (255, 255, 255))
+        self.assertNotEqual(out.getpixel((120, 60)), (255, 255, 255))
+
+    def test_eraser_shortcut_and_colour_returns_to_drawing(self):
+        self.ed._shortcut(type("E", (), {"state": 0, "char": "e"})())
+        self.assertEqual(self.ed.tool, "eraser")
+        self.ed.set_color(annotate.COLORS[2])
+        self.assertEqual(self.ed.tool, annotate.DEFAULT_TOOL)
+
+
 if __name__ == "__main__":
     unittest.main()
