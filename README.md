@@ -12,6 +12,7 @@ Copy một lần vẫn là copy bình thường.
 - Chạy nền ở khay hệ thống, có Bảng điều khiển gọn (nút **Mở rộng** để hiện thêm tùy chọn).
 - **Dịch khi nhấn `Ctrl+C` hai lần** (mặc định), hoặc dịch mọi lần copy, hoặc **bấm phím tự chọn** (đổi ở ô *Dịch khi*). Chọn *Bấm phím tự chọn…* rồi bấm phím hoặc tổ hợp phím muốn dùng (F1–F24, hoặc chữ / số kèm Ctrl, Alt, Win; ví dụ `F6`, `Ctrl+Q`, `Alt+D`) và bấm **Lưu**. Sau đó chỉ cần bôi đen chữ rồi bấm phím đó: app tự copy và dịch, còn `Ctrl+C` lại là copy bình thường.
 - **Dịch vùng màn hình bằng cách giữ `Shift`** (đổi được phím và thời gian giữ): giữ phím Shift, kéo khung quanh đoạn chữ (như công cụ chụp màn hình của Windows), bản dịch hiện ngay dưới khung. Dùng được cho mọi tài liệu, kể cả PDF không cho copy, PDF scan, ảnh.
+- **Chụp màn hình và vẽ lên ảnh** (`Ctrl+Alt+D`, tự chọn phím khác được): kéo chọn vùng, vẽ khung chữ nhật, hình tròn, đường thẳng, mũi tên, rồi nhấn `Ctrl+C` và dán thẳng vào Zalo, email. Không cần chụp rồi mở Paint.
 - **Sửa chính tả, câu văn khi nhấn `Ctrl+X`** (cần API key Gemini): sửa lỗi chính tả, dấu tiếng Việt (kể cả gõ không dấu), ngữ pháp, dấu câu; viết lại câu vụng cho tự nhiên, không bay bổng; giữ nguyên ngôn ngữ, ý và giọng văn.
 - Chế độ **Tự động hai chiều**: tiếng Việt → tiếng Anh, tiếng Anh và ngôn ngữ khác → tiếng Việt.
 - Chế độ cố định **Sang tiếng Việt** / **Sang tiếng Anh**, và **Tắt** để copy bình thường.
@@ -57,6 +58,22 @@ Cài không hỏi (cho quản trị viên): `TranslateVietnam.exe --install-to "
 - Phím giữ là Space hoặc có phím chữ / phím chức năng (ví dụ `F8`, `Ctrl+Q`) cũng như vậy: nhấn nhanh vẫn dùng phím đó bình thường (phím được gõ lúc nhả ra). Phím tự ghi có Alt hoặc Win thì nhả ra không mở menu / menu Start. Không dùng được phím Win giữ riêng.
 - Chọn phím giữ là Space: app tạm giữ phím Space lại nên giữ Space không cuộn trang web / PDF và không gõ thêm dấu cách. Nhấn Space bình thường vẫn gõ dấu cách, chỉ là dấu cách hiện lúc nhả phím; gõ nhanh (phím đè nhau) vẫn đúng thứ tự. Đang nhấn Shift / Ctrl / Alt / Win thì Space đi qua bình thường (Ctrl+Space, Shift+Space...). Lưu ý: trong game hoặc phần mềm cần giữ Space (nhảy, giữ Space + kéo chuột để kéo trang), nên chọn phím giữ khác.
 
+## Chụp màn hình và vẽ lên ảnh
+
+Dùng khi gửi ảnh màn hình cho khách hàng, đồng nghiệp: khoanh chỗ lỗi, chỉ mũi tên vào nút cần bấm.
+
+1. Nhấn `Ctrl+Alt+D` (hoặc chuột phải vào icon → *Chụp màn hình để vẽ*, hoặc nút **Chụp ngay** trong Bảng điều khiển): màn hình mờ đi, kéo chuột chọn vùng cần chụp. `Esc` hoặc chuột phải để hủy.
+2. Ảnh mở trong cửa sổ vẽ, nằm đúng chỗ vừa chụp. Chọn công cụ trên thanh công cụ: **khung chữ nhật**, **hình tròn / elip**, **đường thẳng**, **mũi tên**, **bút vẽ tự do**; chọn màu (đỏ, vàng, xanh lá, xanh dương, đen, trắng) và độ đậm (mảnh, vừa, đậm), rồi kéo chuột trên ảnh.
+3. Nhấn `Ctrl+C` (hoặc nút **Sao chép**): ảnh đã vẽ vào clipboard, cửa sổ tự đóng. Dán bằng `Ctrl+V` vào Zalo, Messenger, Outlook, Gmail, Word, Excel...
+
+- Giữ `Shift` khi kéo: hình vuông, hình tròn đều, đường thẳng / mũi tên bám góc 45°.
+- `Ctrl+Z`: hoàn tác hình vừa vẽ. `Esc`: đóng (app hỏi lại nếu ảnh đã vẽ chưa được chép hoặc lưu).
+- Phím chọn nhanh: `R` khung, `O` tròn, `L` đường thẳng, `A` mũi tên, `P` bút; `1`–`6` đổi màu.
+- **Lưu…** (`Ctrl+S`): lưu ảnh ra file PNG hoặc JPEG.
+- Ảnh được chép đúng kích thước gốc, nét vẽ mịn. Không tốn lượt Gemini, không gửi ảnh đi đâu.
+- Đổi phím chụp ở ô *Phím chụp* trong phần **Chụp màn hình và vẽ lên ảnh** của Bảng điều khiển: chọn phím có sẵn (`Ctrl+Alt+D`, `Ctrl+Alt+A`, `F7`), *Không dùng phím tắt*, hoặc *Phím tự chọn…* rồi bấm phím hoặc tổ hợp phím muốn dùng (F1–F24, hoặc chữ / số kèm Ctrl, Alt, Win; ví dụ `F6`, `Ctrl+Alt+S`, `Win+Shift+A`) và bấm **Lưu**, giống cách chọn phím dịch. Phím đang bị phần mềm khác chiếm thì app báo và giữ phím cũ.
+- Tổ hợp có phím `Win` mà Windows đã dùng sẵn (ví dụ `Win+Shift+A`, `Win+Shift+S` của Snipping Tool) vẫn chọn được: app nhận tổ hợp đó trước Windows (bằng hook bàn phím, chỉ so phím với tổ hợp đã chọn, không ghi lại phím nào), nên việc Windows gán cho tổ hợp đó không chạy nữa; nhả Win cũng không mở menu Start. Muốn trả lại cho Windows: chọn phím khác.
+
 ## Sửa chính tả, câu văn bằng Ctrl+X
 
 1. Bôi đen đoạn văn cần sửa và nhấn `Ctrl+X`.
@@ -79,6 +96,7 @@ Cài không hỏi (cho quản trị viên): `TranslateVietnam.exe --install-to "
 | `F9` | Chuyển sang chế độ Sang tiếng Anh và dịch luôn clipboard |
 | `F10` | Tắt dịch / bật lại chế độ trước đó |
 | Giữ `Shift` (đổi được) | Chọn vùng màn hình để dịch, bản dịch hiện ngay dưới vùng đó |
+| `Ctrl+Alt+D` | Chụp vùng màn hình rồi vẽ khung, tròn, mũi tên; `Ctrl+C` để chép ảnh |
 
 Các phím tắt đổi được trong Bảng điều khiển → Mở rộng → Phím tắt (bấm vào ô rồi nhấn phím mới; Backspace để bỏ phím). Nếu phím bị phần mềm khác chiếm, ứng dụng sẽ báo để bạn đổi phím khác.
 
@@ -162,6 +180,7 @@ Translate Vietnam/
 │   ├── hotkeys.py          Phím tắt toàn cục
 │   ├── region.py           Lớp phủ mờ để kéo chọn vùng màn hình cần dịch
 │   ├── popup.py            Khung bản dịch ngay dưới vùng đã chọn
+│   ├── annotate.py         Cửa sổ vẽ lên ảnh chụp (khung, tròn, đường thẳng, mũi tên) và chép ảnh
 │   ├── selection.py        Tọa độ màn hình, vị trí khung, nối dòng chữ bị ngắt
 │   ├── ocr.py              Bộ đọc chữ của Windows (dự phòng khi Gemini hết lượt)
 │   ├── config.py           Cài đặt người dùng, phiên bản, thông tin tác giả

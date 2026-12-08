@@ -13,7 +13,7 @@ from ctypes import wintypes
 from . import holdkeys
 
 APP_NAME = "Translate Vietnam"
-APP_VERSION = "1.2.1"  # tăng số này trước mỗi lần chạy scripts\release.bat
+APP_VERSION = "1.3.0"  # tăng số này trước mỗi lần chạy scripts\release.bat
 UPDATE_REPO = "tranvankha1989/Translate_EV"  # repo GitHub chứa các bản phát hành
 AUTHOR_NAME = "Trần Văn Kha"
 DESIGN_CREDIT = "Design by KhaTran"  # dòng nhỏ cạnh tên app trên Bảng điều khiển
@@ -62,6 +62,7 @@ DEFAULTS = {
     "hotkey_en": "f9",
     "hotkey_toggle": "f10",
     "hotkey_region": "",  # phím tắt mở khung chọn vùng màn hình (ngoài cách giữ phím); trống: không dùng
+    "hotkey_snip": "ctrl+alt+d",  # chụp vùng màn hình rồi vẽ khung, mũi tên lên ảnh; Ctrl+C để chép ảnh
     "autostart": True,
     "show_panel_on_start": False,
     "skip_password_managers": True,

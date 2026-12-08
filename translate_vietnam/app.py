@@ -45,9 +45,11 @@ MODE_LABEL = {OFF: "Tắt", AUTO: "Tự động", TO_VI: "Sang Việt", TO_EN: "
 # Khi chạy từ mã nguồn: thư mục dự án chứa app.py (file khởi chạy) và app.log.
 SOURCE_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LAUNCHER = os.path.join(SOURCE_ROOT, "app.py")
-HOTKEY_KEYS = ("hotkey_vi", "hotkey_en", "hotkey_toggle", "hotkey_region", "trigger_key")
+HOTKEY_KEYS = ("hotkey_vi", "hotkey_en", "hotkey_toggle", "hotkey_region", "hotkey_snip", "trigger_key")
 HOTKEY_NAMES = {"hotkey_vi": "Sang tiếng Việt", "hotkey_en": "Sang tiếng Anh", "hotkey_toggle": "Bật/tắt dịch",
-                "hotkey_region": "Dịch vùng màn hình", "trigger_key": "Phím dịch"}
+                "hotkey_region": "Dịch vùng màn hình", "hotkey_snip": "Chụp màn hình để vẽ",
+                "trigger_key": "Phím dịch"}
+SNIP_HINT = "Kéo chuột chọn vùng cần chụp, sau đó vẽ khung, mũi tên lên ảnh   ·   Esc: hủy"
 REGION_MAX_SIDE = 2400  # ảnh vùng chọn lớn hơn thì thu nhỏ trước khi gửi Gemini (vẫn đủ nét để đọc)
 OCR_MIN_SIDE = 1000  # ảnh nhỏ hơn thì phóng to gấp đôi cho bộ đọc chữ của Windows đọc chính xác hơn
 MAX_WORKERS = 3
@@ -141,6 +143,7 @@ _gemini_hint_shown = False
 _instance_mutex = None
 quick_popup = None  # popup.QuickPopup: khung bản dịch vùng màn hình
 region_picker = None  # region.RegionPicker: lớp phủ mờ để kéo chọn vùng màn hình
+window_icon = None  # icon của các cửa sổ (Bảng điều khiển, cửa sổ vẽ lên ảnh)
 quick_request = 0  # tăng mỗi lần chọn vùng; kết quả của lần chọn cũ hơn thì bỏ
 
 
@@ -799,6 +802,33 @@ def start_region_pick():
     ui_call(begin)
 
 
+def start_snip(delay_ms=0):
+    """Phím tắt / menu Chụp màn hình để vẽ: kéo chọn vùng, ảnh mở trong cửa sổ vẽ (khung, tròn, mũi tên...).
+    Vẽ xong nhấn Ctrl+C rồi dán vào Zalo, email... Chạy được từ mọi luồng."""
+    def begin():
+        if region_picker:
+            if quick_popup:
+                quick_popup.close()
+            region_picker.start(on_snip_picked, hint=SNIP_HINT)
+    if delay_ms:
+        ui_call(lambda: tk_root and tk_root.after(delay_ms, begin))  # chờ Bảng điều khiển ẩn khỏi màn hình
+    else:
+        ui_call(begin)
+
+
+def on_snip_picked(box, image):
+    """Lớp phủ trả về vùng đã chụp: mở cửa sổ vẽ (đang chạy trên luồng giao diện)."""
+    if box is None:
+        return
+    if image is None:
+        notify("Không chụp được vùng màn hình. Hãy thử lại.")
+        return
+    from . import annotate
+    editor = annotate.Editor(tk_root, image, box, window_icon,
+                             on_copied=lambda x, y: annotate.toast(tk_root, "Đã chép ảnh · nhấn Ctrl+V để dán", x, y))
+    editor.show()
+
+
 def on_region_picked(box, image):
     """Lớp phủ trả về vùng đã chọn (None: người dùng hủy) và ảnh chụp vùng đó."""
     if box is not None:
@@ -883,6 +913,7 @@ def hotkey_bindings():
         "hotkey_en": (settings["hotkey_en"], lambda: switch_to(TO_EN)),
         "hotkey_toggle": (settings["hotkey_toggle"], toggle_off),
         "hotkey_region": (settings["hotkey_region"], start_region_pick),
+        "hotkey_snip": (settings["hotkey_snip"], start_snip),
         "trigger_key": (settings["trigger_key"] if settings["trigger"] == "key" else "", copy_and_translate),
     }
 
@@ -1087,6 +1118,24 @@ class Controller:
             return f"Phím {hotkeys.display(spec)} {errors['trigger_key']}."
         return None
 
+    def set_snip_key(self, spec):
+        """Phím chụp màn hình để vẽ (chuỗi rỗng: không dùng). Phím bị phần mềm khác chiếm thì giữ phím cũ.
+        Trả về lời báo lỗi hoặc None."""
+        old = settings["hotkey_snip"]
+        error = self.set_hotkey("hotkey_snip", spec)
+        if error:
+            return error
+        errors = register_hotkeys()
+        if "hotkey_snip" in errors:
+            settings.update(hotkey_snip=old)
+        if keys_paused:  # hộp ghi phím còn mở (phím bị chiếm): phím tắt vẫn phải tạm nhả
+            hotkey_manager.apply({})
+        elif "hotkey_snip" in errors:
+            register_hotkeys()
+        if "hotkey_snip" in errors:
+            return f"Phím {hotkeys.display(spec)} {errors['hotkey_snip']}. Hãy chọn phím khác."
+        return None
+
     def pause_keys(self, paused):
         """Đang ghi phím trong Bảng điều khiển: tạm nhả phím tắt và tắt phím giữ, ghi xong bật lại."""
         global keys_paused
@@ -1107,6 +1156,10 @@ class Controller:
         apply_keywatch()
         change_mode(settings["mode"])
         return register_hotkeys()
+
+    def snip_now(self):
+        """Nút "Chụp ngay" của Bảng điều khiển: bảng đã ẩn, chờ nó biến khỏi màn hình rồi mới phủ mờ."""
+        start_snip(delay_ms=250)
 
     def open_log_folder(self):
         folder = os.path.dirname(log_path())
@@ -1358,6 +1411,7 @@ def build_menu():
         pystray.Menu.SEPARATOR,
         pystray.MenuItem("Sửa chính tả khi nhấn Ctrl+X", toggle_proofread,
                          checked=lambda item: settings["proofread_on_cut"]),
+        pystray.MenuItem(label("Chụp màn hình để vẽ", "hotkey_snip"), lambda: start_snip()),
         pystray.Menu.SEPARATOR,
         pystray.MenuItem("Bảng điều khiển…", lambda: ui_call(show_panel)),
         pystray.MenuItem("Hướng dẫn", lambda: ui_call(lambda: panel and panel.show_help())),
@@ -1404,6 +1458,7 @@ def pump_ui():
 
 def main():
     global settings, mode, seen_sequence, hotkey_manager, icon, panel, tk_root, quick_popup, region_picker
+    global window_icon
     args = updater.parse_args(sys.argv[1:])
     if "copy-to" in args:  # tiến trình phụ có quyền quản trị: chỉ chép file exe rồi thoát
         sys.exit(0 if updater.copy_self_to(args["copy-to"]) else 1)

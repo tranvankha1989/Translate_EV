@@ -1,4 +1,4 @@
-"""Chọn vùng màn hình cần dịch, giống công cụ chụp màn hình của Windows.
+"""Chọn vùng màn hình cần dịch (hoặc cần chụp để vẽ), giống công cụ chụp màn hình của Windows.
 
 Màn hình bị phủ mờ, con trỏ thành dấu chữ thập; kéo chuột quanh đoạn chữ, vùng đang chọn
 hiện rõ. Thả chuột: chụp vùng đó. Esc hoặc chuột phải: hủy. Chạy trên luồng giao diện (tkinter).
@@ -16,6 +16,7 @@ OUTLINE = "#4da3ff"
 MIN_SIZE = 6  # điểm ảnh: kéo ngắn hơn coi như bấm nhầm, hủy
 HIDE_MS = 80  # chờ lớp phủ biến mất khỏi màn hình rồi mới chụp
 POLL_MS = 40
+HINT = "Kéo chuột quanh đoạn chữ cần dịch   ·   Esc: hủy"
 
 
 def normalize(start, end):
@@ -51,11 +52,12 @@ class RegionPicker:
         self.win, self.canvas = win, canvas
         self.rect = canvas.create_rectangle(0, 0, 0, 0, fill=KEY, outline=OUTLINE, width=2, state="hidden")
         self.hint_box = canvas.create_rectangle(0, 0, 0, 0, fill="#000000", outline="")
-        self.hint = canvas.create_text(0, 0, fill="#ffffff", font=("Segoe UI", 13),
-                                       text="Kéo chuột quanh đoạn chữ cần dịch   ·   Esc: hủy")
+        self.hint = canvas.create_text(0, 0, fill="#ffffff", font=("Segoe UI", 13), text=HINT)
 
-    def start(self, on_done):
-        """Hiện lớp phủ trên mọi màn hình. Đang chọn dở thì bỏ qua lần gọi mới."""
+    def start(self, on_done, hint=HINT):
+        """Hiện lớp phủ trên mọi màn hình. Đang chọn dở thì bỏ qua lần gọi mới.
+
+        hint: dòng gợi ý trên cùng (dịch vùng màn hình, hay chụp để vẽ)."""
         if self.active:
             return
         if not self.win:
@@ -68,6 +70,7 @@ class RegionPicker:
         cx, cy = selection.cursor_pos()
         left, top, right, _ = selection.work_area(cx, cy)
         hx, hy = (left + right) // 2 - x, top + 48 - y
+        self.canvas.itemconfigure(self.hint, text=hint)
         self.canvas.coords(self.hint, hx, hy)
         x0, y0, x1, y1 = self.canvas.bbox(self.hint) or (hx, hy, hx, hy)
         self.canvas.coords(self.hint_box, x0 - 16, y0 - 8, x1 + 16, y1 + 8)

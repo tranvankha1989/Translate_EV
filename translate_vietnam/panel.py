@@ -26,6 +26,12 @@ LABEL_BY_MODE = dict(MODE_CHOICES)
 HOLD_KEY_BY_LABEL = {label: key for key, label in HOLD_KEYS.items()}
 HOLD_CUSTOM_LABEL = "Tùy chỉnh (tự ghi phím)…"
 TRIGGER_CUSTOM_LABEL = "Bấm phím tự chọn…"
+# Phím chụp màn hình để vẽ: vài phím có sẵn, hoặc người dùng tự ghi phím (như phím dịch).
+SNIP_CHOICES = [("ctrl+alt+d", "Ctrl+Alt+D (mặc định)"), ("ctrl+alt+a", "Ctrl+Alt+A"), ("f7", "F7"),
+                ("", "Không dùng phím tắt")]
+SNIP_BY_LABEL = {label: spec for spec, label in SNIP_CHOICES}
+LABEL_BY_SNIP = dict(SNIP_CHOICES)
+SNIP_CUSTOM_LABEL = "Phím tự chọn…"
 # Phím dịch không được chiếm các phím sửa chữ quen thuộc.
 _EDIT_KEYS = {"ctrl+c", "ctrl+x", "ctrl+v", "ctrl+z", "ctrl+y", "ctrl+a", "ctrl+s"}
 # keysym của Tk -> (nhóm phím bổ trợ, phím bên phải)
@@ -42,7 +48,8 @@ def hold_ms_label(ms):
 HOLD_MS_BY_LABEL = {hold_ms_label(ms): ms for ms in HOLD_MS_CHOICES}
 LABEL_WIDTH = 13  # cột nhãn của các phần trong Bảng điều khiển thẳng hàng nhau
 HOTKEY_NAMES = {"hotkey_toggle": "Bật/tắt dịch", "hotkey_vi": "Sang tiếng Việt", "hotkey_en": "Sang tiếng Anh",
-                "hotkey_region": "Dịch vùng màn hình", "trigger_key": "Phím dịch"}
+                "hotkey_region": "Dịch vùng màn hình", "hotkey_snip": "Chụp màn hình để vẽ",
+                "trigger_key": "Phím dịch"}
 GEMINI_KEY_URL = "https://aistudio.google.com/apikey"
 _MODIFIER_VKS = {0x10, 0x11, 0x12, 0x5B, 0x5C, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5}
 _EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
@@ -50,6 +57,16 @@ _EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 _user32 = ctypes.WinDLL("user32")
 _user32.GetKeyState.argtypes = [ctypes.c_int]
 _user32.GetKeyState.restype = ctypes.c_short
+_user32.GetForegroundWindow.restype = wintypes.HWND
+_user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+_user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+_RIGHT_MOD_VKS = {0xA1, 0xA3, 0xA5, 0x5C}  # Shift / Ctrl / Alt / Win bên phải
+
+
+def _foreground_is_own():
+    pid = wintypes.DWORD()
+    _user32.GetWindowThreadProcessId(_user32.GetForegroundWindow(), ctypes.byref(pid))
+    return pid.value == os.getpid()
 
 
 def _down(vk):
@@ -124,6 +141,8 @@ class KeyRecorder:
     accept(nhóm phím bổ trợ, vk phím chính hoặc None, nhóm bấm bên phải) -> (giá trị, chữ hiện, ghi chú);
     ValueError nếu không dùng được. save(giá trị) -> lời báo lỗi hoặc None.
     Trong lúc ghi, phím tắt và phím giữ của app tạm tắt để phím đi thẳng vào hộp này.
+    Phím được đọc bằng hook bàn phím (khi hộp này đang được chọn): tổ hợp Windows giữ riêng như
+    Win+Shift+A cũng ghi được, nhấn Win không mở menu Start. Không đặt được hook thì đọc phím như thường.
     """
 
     def __init__(self, panel, title, prompt, accept, save, on_close=None):
@@ -149,6 +168,8 @@ class KeyRecorder:
         win.bind("<KeyPress>", self._press)
         win.bind("<KeyRelease>", self._release)
         win.protocol("WM_DELETE_WINDOW", self.close)
+        self._capture = hotkeys.KeyCapture(_foreground_is_own)
+        self._poll_job = win.after(15, self._poll) if self._capture.active else None
         panel.c.pause_keys(True)
         win.update_idletasks()
         x = root.winfo_rootx() + max(0, (root.winfo_width() - win.winfo_width()) // 2)
@@ -157,29 +178,53 @@ class KeyRecorder:
         win.grab_set()
         win.focus_force()
 
+    def _poll(self):
+        while not self._capture.events.empty():
+            self.hook_key(*self._capture.events.get())
+        self._poll_job = self.win.after(15, self._poll)
+
+    def _unhook(self):
+        if self._poll_job:
+            self.win.after_cancel(self._poll_job)
+            self._poll_job = None
+        self._capture.stop()
+
+    def hook_key(self, vk, down):
+        """Một phím đọc từ hook: virtual key (Shift / Ctrl / Alt / Win trái, phải) và nhấn / nhả."""
+        if down:
+            group = holdkeys.MOD_GROUP.get(vk)
+            self._key_down(("vk", vk), (group, vk in _RIGHT_MOD_VKS) if group else None, vk)
+        else:
+            self._key_up(("vk", vk))
+
     def _press(self, event):
-        key_id = event.keysym or event.keycode
+        group = _MOD_SYMS.get(event.keysym)
+        if group is None and event.keycode in holdkeys.MOD_GROUP:
+            group = (holdkeys.MOD_GROUP[event.keycode], False)
+        return self._key_down(event.keysym or event.keycode, group, event.keycode)
+
+    def _key_down(self, key_id, group, vk):
         if key_id in self.down:
             return "break"  # Windows tự lặp phím khi đang giữ
         if not self.down:  # lần bấm mới: ghi lại từ đầu
             self.mods, self.vk, self.right, self.value = set(), None, set(), None
             self.save_button.configure(state="disabled")
         self.down.add(key_id)
-        group = _MOD_SYMS.get(event.keysym)
-        if group is None and event.keycode in holdkeys.MOD_GROUP:
-            group = (holdkeys.MOD_GROUP[event.keycode], False)
         if group:
             self.mods.add(group[0])
             if group[1]:
                 self.right.add(group[0])
         else:
-            self.vk = event.keycode  # trên Windows, Tk trả về virtual-key code
+            self.vk = vk  # trên Windows, Tk cũng trả về virtual-key code
         self.chord_var.set(chord_text(self.mods, self.vk))
         self.note.configure(text="", style="Hint.TLabel")
         return "break"
 
     def _release(self, event):
-        self.down.discard(event.keysym or event.keycode)
+        return self._key_up(event.keysym or event.keycode)
+
+    def _key_up(self, key_id):
+        self.down.discard(key_id)
         if self.down or not (self.mods or self.vk is not None) or self.value is not None:
             return "break"
         try:
@@ -204,6 +249,7 @@ class KeyRecorder:
         self.close()
 
     def close(self):
+        self._unhook()
         try:
             self.win.grab_release()
             self.win.destroy()
@@ -343,6 +389,21 @@ class ControlPanel:
         self.hold_ms_box.grid(row=2, column=1, sticky="ew", padx=(8, 0), pady=(3, 4))
         self.hold_ms_box.bind("<<ComboboxSelected>>", lambda e: self.c.set_option(
             "region_hold_ms", HOLD_MS_BY_LABEL[self.hold_ms_var.get()]))
+
+        # Chụp màn hình rồi vẽ khung, mũi tên lên ảnh, Ctrl+C để dán cho khách hàng
+        snip = ttk.LabelFrame(basic, text="Chụp màn hình và vẽ lên ảnh", padding=(10, 4))
+        snip.grid(row=3, column=0, sticky="ew", pady=(6, 0))
+        snip.columnconfigure(1, weight=1)
+        ttk.Label(snip, text="Phím chụp:", width=LABEL_WIDTH).grid(row=0, column=0, sticky="w", pady=3)
+        self.snip_var = tk.StringVar()
+        snip_box = ttk.Combobox(snip, textvariable=self.snip_var, state="readonly", width=16,
+                                values=[label for _, label in SNIP_CHOICES] + [SNIP_CUSTOM_LABEL])
+        snip_box.grid(row=0, column=1, sticky="ew", padx=(8, 0), pady=3)
+        snip_box.bind("<<ComboboxSelected>>", lambda e: self._snip_key_selected())
+        ttk.Button(snip, text="Chụp ngay", command=self._snip_now).grid(row=0, column=2, padx=(6, 0), pady=3)
+        ttk.Label(snip, style="Hint.TLabel", wraplength=320, text=(
+            "Kéo chọn vùng, vẽ khung, hình tròn, đường thẳng, mũi tên rồi nhấn Ctrl+C và dán (Ctrl+V) "
+            "vào Zalo, email…")).grid(row=1, column=0, columnspan=3, sticky="w", pady=(0, 4))
 
 
         system = ttk.Frame(outer)
@@ -494,6 +555,10 @@ class ControlPanel:
             ttk.Button(other, text="Cài vào máy…", command=self._install_now).grid(
                 row=9, column=0, sticky="w", pady=(6, 0))
 
+    def _snip_now(self):
+        self.hide()  # Bảng điều khiển không được lọt vào ảnh chụp
+        self.c.snip_now()
+
     def _install_now(self):
         if messagebox.askyesno(f"Cài đặt – {APP_NAME}",
                                "App sẽ khởi động lại và hỏi thư mục cài đặt. Tiếp tục?", parent=self.root):
@@ -607,6 +672,7 @@ class ControlPanel:
         self.email_var.set(self.c.get("mymemory_email"))
         self.cursor_var.set(LABEL_BY_CURSOR.get(self.c.get("busy_cursor"), CURSOR_CHOICES[0][1]))
         self._refresh_hold_key()
+        self._refresh_snip_key()
         self.hold_ms_var.set(hold_ms_label(self.c.get("region_hold_ms")))
         self.refresh_checks()
         for entry in self.hotkey_entries:
@@ -655,6 +721,35 @@ class ControlPanel:
         KeyRecorder(self, "Phím dịch", "Bấm phím hoặc tổ hợp phím bạn muốn dùng để dịch (ví dụ F6, Ctrl+Q, "
                     "Alt+D) rồi nhả ra. Sau này chỉ cần bôi đen chữ rồi bấm phím đó, không cần Ctrl+C.",
                     accept, self.c.set_trigger_key, on_close=self._refresh_trigger)
+
+    def _refresh_snip_key(self):
+        spec = self.c.get("hotkey_snip")
+        self.snip_var.set(LABEL_BY_SNIP.get(spec) or f"Bấm {hotkeys.display(spec)}")
+
+    def _snip_key_selected(self):
+        label = self.snip_var.get()
+        if label != SNIP_CUSTOM_LABEL:
+            error = self.c.set_snip_key(SNIP_BY_LABEL[label])
+            if error:
+                self.set_status(error, error=True)
+            elif SNIP_BY_LABEL[label]:
+                self.set_status(f"Chụp màn hình để vẽ: {hotkeys.display(SNIP_BY_LABEL[label])}")
+            self._refresh_snip_key()
+            return
+
+        def accept(mods, vk, _right):
+            if vk is None:
+                raise ValueError("Cần một phím chính: F1–F24, hoặc chữ / số kèm Ctrl, Alt hoặc Win")
+            spec = hotkeys.spec_from_vk(vk, ctrl="ctrl" in mods, alt="alt" in mods, shift="shift" in mods,
+                                        win="win" in mods)
+            if spec in _EDIT_KEYS:
+                raise ValueError(f"{hotkeys.display(spec)} là phím copy / dán / hoàn tác quen thuộc")
+            return spec, hotkeys.display(spec), "Bấm phím này ở bất cứ đâu để chụp vùng màn hình rồi vẽ lên ảnh."
+
+        KeyRecorder(self, "Phím chụp màn hình", "Bấm phím hoặc tổ hợp phím bạn muốn dùng để chụp màn hình "
+                    "và vẽ (ví dụ F7, Ctrl+Alt+S, Win+Shift+A) rồi nhả ra. Tổ hợp có Win thì Windows không chạy việc "
+                    "riêng của tổ hợp đó nữa.",
+                    accept, self.c.set_snip_key, on_close=self._refresh_snip_key)
 
     def _hold_key_selected(self):
         label = self.hold_key_var.get()
@@ -1016,6 +1111,8 @@ class ControlPanel:
         region_key = self.c.get("hotkey_region")
         region_line = (f"• {hotkeys.display(region_key)}: chọn vùng màn hình để dịch (như giữ phím).\n"
                        if region_key else "")
+        snip_key = self.c.get("hotkey_snip")
+        snip_how = f"Nhấn {hotkeys.display(snip_key)}" if snip_key else "Bấm \"Chụp ngay\" trong Bảng điều khiển"
         hold_key = holdkeys.label(self.c.get("region_hold_key"), self.c.get("region_hold_custom"))
         hold_time = hold_ms_label(self.c.get("region_hold_ms"))
         messagebox.showinfo(f"Hướng dẫn – {APP_NAME}", (
@@ -1036,6 +1133,13 @@ class ControlPanel:
             "trong Bảng điều khiển; chọn \"Tùy chỉnh\" để tự ghi một phím hoặc tổ hợp phím (Alt, Ctrl+Alt, "
             "F8...). Phím giữ là Space hoặc phím có chữ: giữ phím không gõ thêm chữ hay cuộn trang; nhấn "
             "nhanh vẫn gõ bình thường (lúc nhả phím).\n\n"
+            "Chụp màn hình và vẽ lên ảnh (gửi khách hàng, chỉ chỗ cần bấm...):\n"
+            f"1. {snip_how} (hoặc chuột phải icon → Chụp màn hình để vẽ), kéo chuột chọn vùng cần chụp.\n"
+            "2. Ảnh mở trong cửa sổ vẽ: chọn khung chữ nhật, hình tròn, đường thẳng, mũi tên hoặc bút; "
+            "chọn màu, độ đậm rồi kéo chuột trên ảnh. Giữ Shift: hình vuông, tròn đều, đường thẳng góc. "
+            "Ctrl+Z: hoàn tác.\n"
+            "3. Nhấn Ctrl+C: ảnh đã vẽ vào clipboard, cửa sổ tự đóng. Dán (Ctrl+V) vào Zalo, email, Word... "
+            "Muốn giữ file ảnh: bấm \"Lưu…\" (Ctrl+S).\n\n"
             "Sửa chính tả, câu văn (cần API key Gemini):\n"
             "1. Bôi đen đoạn văn và nhấn Ctrl+X.\n"
             "2. Chờ icon ở khay hệ thống hiện chữ S màu cam và tô xanh đủ 100%.\n"
