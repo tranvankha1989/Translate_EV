@@ -261,7 +261,8 @@ class EraserTests(unittest.TestCase):
         self.root = tk.Tk()
         self.root.withdraw()
         self.addCleanup(self.root.destroy)
-        self.ed = annotate.Editor(self.root, Image.new("RGB", (300, 200), "white"), (100, 100, 400, 300))
+        self.ed = annotate.Editor(self.root, Image.new("RGB", (300, 200), "white"), (100, 100, 400, 300),
+                                  screen=(Image.new("RGB", (800, 600), "gray"), (0, 0)))
         self.ed.scale = 1.0
         for kind, a, b in (("rect", (20, 20), (120, 100)), ("line", (20, 150), (250, 150))):
             self.ed.set_tool(kind)
@@ -291,12 +292,51 @@ class EraserTests(unittest.TestCase):
         self.assertEqual(out.getpixel((200, 150)), (255, 255, 255))
         self.assertNotEqual(out.getpixel((120, 60)), (255, 255, 255))
 
+    def test_move_image_keeps_part_on_screen_and_toolbar_follows(self):
+        self.ed._shortcut(type("E", (), {"state": 0, "char": "v"})())
+        self.assertEqual(self.ed.tool, "move")
+        self.ed.move_to(250, 150)
+        self.assertEqual(self.ed.rect, (250, 150, 550, 350))
+        self.assertLess(self.ed.bar_pos[1], 150)  # thanh công cụ đi theo, vẫn phía trên ảnh
+        self.ed.move_to(5000, -5000)
+        x, y = self.ed.rect[:2]
+        self.assertEqual((x, y), (800 - 60, -200 + 60))
+        self.assertEqual(len(self.ed.shapes), 2)  # di chuyển không đụng tới nét vẽ
+
+    def test_drawing_past_the_edge_stops_at_the_edge(self):
+        ed = self.ed
+        ed.set_tool("ellipse")
+        ed._press(type("E", (), {"x": 250, "y": 100, "state": 0})())
+        ed._drag(type("E", (), {"x": 420, "y": 260, "state": 0x100})())
+        ed._release(None)
+        half = ed.width_base * ed.u / 2  # nét dừng sát mép, không lòi ra ngoài
+        self.assertEqual(ed.shapes[-1].points[-1], (300 - half, 200 - half))
+
     def test_eraser_shortcut_and_colour_returns_to_drawing(self):
         self.ed._shortcut(type("E", (), {"state": 0, "char": "e"})())
         self.assertEqual(self.ed.tool, "eraser")
         self.ed.set_color(annotate.COLORS[2])
         self.assertEqual(self.ed.tool, annotate.DEFAULT_TOOL)
 
+
+
+class FrostedBackdropTests(unittest.TestCase):
+    def test_frosted_is_blurred_and_darker_same_size(self):
+        screen = Image.new("RGB", (400, 300), "white")
+        for x in range(0, 400, 20):
+            for y in range(300):
+                screen.putpixel((x, y), (0, 0, 0))
+        out = annotate.frosted(screen)
+        self.assertEqual(out.size, (400, 300))
+        self.assertLess(max(out.getpixel((200, 150))), 230)  # tối đi
+        values = [out.getpixel((x, 150))[0] for x in range(100, 140)]
+        self.assertLess(max(values) - min(values), 60)  # sọc đen trắng đã nhòe
+
+    def test_clamp_and_keep_visible(self):
+        self.assertEqual(annotate.clamp_point((-5, 250), (300, 200)), (0, 200))
+        self.assertEqual(annotate.clamp_point((10, 20), (300, 200)), (10, 20))
+        self.assertEqual(annotate.clamp_point((400, -9), (300, 200), margin=2), (298, 2))
+        self.assertEqual(annotate.keep_visible(-1000, 50, (300, 200), (0, 0, 1920, 1080)), (-240, 50))
 
 
 class NoConsoleFlashTests(unittest.TestCase):

@@ -63,13 +63,15 @@ Cài không hỏi (cho quản trị viên): `TranslateVietnam.exe --install-to "
 Dùng khi gửi ảnh màn hình cho khách hàng, đồng nghiệp: khoanh chỗ lỗi, chỉ mũi tên vào nút cần bấm.
 
 1. Nhấn `Ctrl+Alt+D` (hoặc chuột phải vào icon → *Chụp màn hình để vẽ*, hoặc nút **Chụp ngay** trong Bảng điều khiển): màn hình mờ đi, kéo chuột chọn vùng cần chụp. `Esc` hoặc chuột phải để hủy.
-2. Ảnh nằm yên đúng chỗ vừa chụp, không viền. Đưa chuột vào ảnh thì thanh công cụ nổi hiện lên phía trên ảnh, rê chuột ra thì ẩn. Chọn công cụ: **khung chữ nhật**, **hình tròn / elip**, **đường thẳng**, **mũi tên**, **bút vẽ tự do**, **tẩy**; chọn màu (đỏ, vàng, xanh lá, xanh dương, đen, trắng) và độ đậm (mảnh, vừa, đậm), rồi kéo chuột trên ảnh.
+2. Màn hình phía sau mờ đi như kính mờ, ảnh vừa cắt nổi lên đúng chỗ vừa chụp, có viền mảnh: nhìn là biết vùng nào đã cắt. Đưa chuột vào ảnh thì thanh công cụ nổi hiện lên phía trên ảnh, rê chuột ra thì ẩn. Chọn công cụ: **khung chữ nhật**, **hình tròn / elip**, **đường thẳng**, **mũi tên**, **bút vẽ tự do**, **tẩy**; chọn màu (đỏ, vàng, xanh lá, xanh dương, đen, trắng) và độ đậm (mảnh, vừa, đậm), rồi kéo chuột trên ảnh.
 3. Nhấn `Ctrl+C` (hoặc nút **Sao chép**): ảnh đã vẽ vào clipboard, cửa sổ tự đóng. Dán bằng `Ctrl+V` vào Zalo, Messenger, Outlook, Gmail, Word, Excel...
 
 - Giữ `Shift` khi kéo: hình vuông, hình tròn đều, đường thẳng / mũi tên bám góc 45°.
+- Kéo lố ra ngoài ảnh: nét vẽ dừng ở mép ảnh, không bị cắt cụt.
+- **Di chuyển ảnh**: giữ chuột phải rồi kéo (dùng được với mọi công cụ), hoặc chọn công cụ *Di chuyển* (`V`) rồi kéo bằng chuột trái. Thanh công cụ đi theo ảnh.
 - **Tẩy**: bấm vào nét vẽ nào (cạnh khung, đường tròn, đường thẳng, mũi tên, nét bút) thì xóa nét đó; giữ chuột kéo qua để xóa nhiều nét. Con trỏ thành bàn tay khi nằm trên một nét vẽ.
 - `Ctrl+Z`: hoàn tác hình vừa vẽ hoặc lần tẩy vừa rồi. `Esc`: đóng (app hỏi lại nếu ảnh đã vẽ chưa được chép hoặc lưu).
-- Phím chọn nhanh: `R` khung, `O` tròn, `L` đường thẳng, `A` mũi tên, `P` bút, `E` tẩy; `1`–`6` đổi màu.
+- Phím chọn nhanh: `R` khung, `O` tròn, `L` đường thẳng, `A` mũi tên, `P` bút, `E` tẩy, `V` di chuyển; `1`–`6` đổi màu.
 - **Lưu…** (`Ctrl+S`): lưu ảnh ra file PNG hoặc JPEG.
 - Ảnh được chép đúng kích thước gốc, nét vẽ mịn. Không tốn lượt Gemini, không gửi ảnh đi đâu.
 - Đổi phím chụp ở ô *Phím chụp* trong phần **Chụp màn hình và vẽ lên ảnh** của Bảng điều khiển: chọn phím có sẵn (`Ctrl+Alt+D`, `Ctrl+Alt+A`, `F7`), *Không dùng phím tắt*, hoặc *Phím tự chọn…* rồi bấm phím hoặc tổ hợp phím muốn dùng (F1–F24, hoặc chữ / số kèm Ctrl, Alt, Win; ví dụ `F6`, `Ctrl+Alt+S`, `Win+Shift+A`) và bấm **Lưu**, giống cách chọn phím dịch. Phím đang bị phần mềm khác chiếm thì app báo và giữ phím cũ.

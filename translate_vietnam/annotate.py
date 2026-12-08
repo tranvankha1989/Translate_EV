@@ -15,7 +15,7 @@ from ctypes import wintypes
 from dataclasses import dataclass, field
 from tkinter import filedialog, messagebox
 
-from PIL import Image, ImageDraw, ImageTk
+from PIL import Image, ImageDraw, ImageFilter, ImageGrab, ImageTk
 
 from . import selection
 
@@ -27,6 +27,7 @@ TOOLS = (
     ("arrow", "Mũi tên", "a"),
     ("pen", "Bút vẽ tự do", "p"),
     ("eraser", "Tẩy: bấm vào nét vẽ để xóa nét đó", "e"),
+    ("move", "Di chuyển ảnh, hoặc kéo bằng chuột phải", "v"),
 )
 COLORS = ("#e53935", "#fbc02d", "#43a047", "#1e88e5", "#000000", "#ffffff")
 COLOR_NAMES = ("Đỏ", "Vàng", "Xanh lá", "Xanh dương", "Đen", "Trắng")
@@ -36,6 +37,9 @@ MIN_DRAG = 3  # điểm ảnh: kéo ngắn hơn coi như bấm nhầm, không v�
 SHIFT_MASK = 0x0001
 ERASE_RADIUS = 6  # điểm ảnh: tẩy bấm gần nét vẽ chừng này là trúng
 ERASER_CURSOR = "dotbox"
+MOVE_CURSOR = "fleur"
+BORDER = "#ffffff"  # viền mảnh quanh ảnh đã cắt
+BACKDROP_TINT, BACKDROP_DIM = "#0b0f14", 0.4  # nền kính mờ: làm tối chừng này
 HIDE_AFTER = 0.35  # giây chuột ở ngoài ảnh thì ẩn thanh công cụ
 # Thanh công cụ nổi, nền tối
 BAR_H = 44
@@ -238,6 +242,29 @@ def copy_image(image, hwnd=None, attempts=10):
 
 # ---------------------------------------------------------------- cửa sổ vẽ
 
+def frosted(screen):
+    """Ảnh toàn màn hình -> nền kính mờ: nhòe và tối đi, vẫn thấy lờ mờ phía sau."""
+    width, height = screen.size
+    small = screen.convert("RGB").resize((max(1, width // 4), max(1, height // 4)), Image.Resampling.BILINEAR)
+    small = small.filter(ImageFilter.GaussianBlur(4))
+    small = Image.blend(small, Image.new("RGB", small.size, BACKDROP_TINT), BACKDROP_DIM)
+    return small.resize((width, height), Image.Resampling.BILINEAR)
+
+
+def clamp_point(point, size, margin=0):
+    """Nét vẽ kéo lố ra ngoài ảnh: dừng ở mép ảnh (lùi vào margin, tức nửa bề dày nét), không bị cắt cụt."""
+    (x, y), (width, height) = point, size
+    margin = min(margin, width / 2, height / 2)
+    return min(max(x, margin), width - margin), min(max(y, margin), height - margin)
+
+
+def keep_visible(x, y, size, screen, visible=60):
+    """Ảnh bị kéo đi: luôn chừa lại ít nhất visible điểm ảnh trên màn hình để còn kéo lại được."""
+    (width, height), (sx, sy, sw, sh) = size, screen
+    x = min(max(x, sx - width + visible), sx + sw - visible)
+    y = min(max(y, sy - height + visible), sy + sh - visible)
+    return x, y
+
 def fit_scale(size, area):
     """Ảnh lớn hơn màn hình thì thu nhỏ khi hiển thị (ảnh chép ra vẫn đủ cỡ gốc)."""
     (width, height), (avail_w, avail_h) = size, area
@@ -278,10 +305,13 @@ def _round_corners(win):
 
 
 class Editor:
-    """Một ảnh chụp đang vẽ: ảnh nằm đúng chỗ vừa chụp, không viền, không thanh tiêu đề. Thanh công cụ
-    nổi phía trên ảnh, hiện khi đưa chuột vào ảnh (hoặc thanh công cụ), rê chuột ra thì ẩn."""
+    """Một ảnh chụp đang vẽ: phía sau là nền kính mờ phủ cả màn hình, ảnh đã cắt nằm đúng chỗ vừa chụp,
+    có viền mảnh, kéo đi chỗ khác được. Thanh công cụ nổi phía trên ảnh, hiện khi đưa chuột vào ảnh
+    (hoặc thanh công cụ), rê chuột ra thì ẩn.
 
-    def __init__(self, root, image, box, window_icon=None, on_copied=None):
+    screen: (ảnh toàn màn hình, (x, y) góc trên trái) cho nền kính mờ; None: tự chụp màn hình."""
+
+    def __init__(self, root, image, box, window_icon=None, on_copied=None, screen=None):
         _pick_icons(root)
         self.root, self.image, self.box = root, image.convert("RGB"), box
         self.on_copied = on_copied  # hàm(x, y): vừa chép ảnh, (x, y) là giữa ảnh (để hiện thông báo)
@@ -298,6 +328,8 @@ class Editor:
         self._outside_since = None
         self._jobs = {}
         self._tip = None
+        self._move_from = None
+        self.border = max(1, round(self.u))
 
         left, top, right, bottom = box
         self.work = selection.work_area((left + right) // 2, (top + bottom) // 2)
@@ -311,26 +343,62 @@ class Editor:
         else:
             x, y = left, top
         self.rect = (x, y, x + shown.width, y + shown.height)
+        self._build_backdrop(screen)
         self._build_image(shown)
         self._build_bar()
 
     # ---------- dựng giao diện ----------
+    def _build_backdrop(self, screen):
+        """Nền kính mờ phủ mọi màn hình: thấy lờ mờ phía sau, biết rõ ảnh nào đã được cắt."""
+        if screen is None:
+            x, y, width, height = selection.virtual_screen()
+            try:
+                shot = ImageGrab.grab(bbox=(x, y, x + width, y + height), all_screens=True)
+            except Exception:
+                shot = Image.new("RGB", (max(1, width), max(1, height)), BACKDROP_TINT)
+        else:
+            shot, (x, y) = screen
+        self.screen = (x, y, shot.width, shot.height)
+        back = tk.Toplevel(self.root)
+        back.withdraw()
+        back.overrideredirect(True)
+        back.attributes("-topmost", True)
+        back.geometry(f"{shot.width}x{shot.height}+{x}+{y}")
+        self.backdrop_photo = ImageTk.PhotoImage(frosted(shot), master=back)
+        canvas = tk.Canvas(back, width=shot.width, height=shot.height, highlightthickness=0, bd=0)
+        canvas.pack()
+        canvas.create_image(0, 0, image=self.backdrop_photo, anchor="nw")
+        canvas.bind("<ButtonPress>", lambda e: self._raise())  # bấm ra ngoài ảnh: ảnh vẫn nằm trên
+        self._bind_keys(back)
+        self.backdrop = back
+
     def _build_image(self, shown):
         win = tk.Toplevel(self.root)
         win.withdraw()
         win.overrideredirect(True)
         win.attributes("-topmost", True)
+        win.configure(bg=BORDER)
         self.win = win
         self.photo = ImageTk.PhotoImage(shown, master=win)
         self.canvas = tk.Canvas(win, width=shown.width, height=shown.height, highlightthickness=0, bd=0,
                                 cursor="crosshair")
-        self.canvas.pack()
+        self.canvas.pack(padx=self.border, pady=self.border)
         self.canvas.create_image(0, 0, image=self.photo, anchor="nw")
         self.canvas.bind("<ButtonPress-1>", self._press)
         self.canvas.bind("<B1-Motion>", self._drag)
         self.canvas.bind("<ButtonRelease-1>", self._release)
         self.canvas.bind("<Motion>", self._motion)
+        self.canvas.bind("<ButtonPress-3>", self._move_start)  # chuột phải: kéo ảnh đi chỗ khác
+        self.canvas.bind("<B3-Motion>", self._move_drag)
+        self.canvas.bind("<ButtonRelease-3>", self._move_end)
         self._bind_keys(win)
+
+    def _raise(self):
+        if self.closed:
+            return
+        self.win.lift()
+        if self.bar_shown:
+            self.bar_win.lift()
 
     def _bind_keys(self, win):
         for sequence, handler in (("<Control-c>", self.copy), ("<Control-C>", self.copy),
@@ -359,9 +427,16 @@ class Editor:
         self.bar.bind("<Leave>", lambda e: self._set_hover(None))
         self.bar.bind("<ButtonRelease-1>", self._bar_click)
         self._bind_keys(bar)
-        self.bar_pos = toolbar_position(self.rect, self.bar_size, self.work, round(8 * u))
-        bar.geometry(f"{self.bar_size[0]}x{self.bar_size[1]}+{self.bar_pos[0]}+{self.bar_pos[1]}")
+        self._place_bar()
         self._draw_bar()
+
+    def _place_bar(self):
+        """Thanh công cụ phía trên ảnh (tính cả viền), theo màn hình đang chứa ảnh."""
+        b = self.border + round(8 * self.u)
+        left, top, right, bottom = self.rect
+        self.work = selection.work_area((left + right) // 2, (top + bottom) // 2)
+        self.bar_pos = toolbar_position(self.rect, self.bar_size, self.work, b)
+        self.bar_win.geometry(f"{self.bar_size[0]}x{self.bar_size[1]}+{self.bar_pos[0]}+{self.bar_pos[1]}")
 
     def _layout(self):
         """Vị trí các nút trên thanh công cụ: danh sách {key, x0, x1, tip, action}."""
@@ -448,6 +523,10 @@ class Editor:
         elif kind == "arrow":
             c.create_line(cx - s, cy + s * 0.8, cx + s, cy - s * 0.8, fill=color, width=w,
                           arrow="last", arrowshape=(6 * u, 7 * u, 3 * u))
+        elif kind == "move":  # bốn mũi tên
+            shape = (4 * u, 4.5 * u, 2.2 * u)
+            c.create_line(cx - s * 1.05, cy, cx + s * 1.05, cy, fill=color, width=w, arrow="both", arrowshape=shape)
+            c.create_line(cx, cy - s * 1.05, cx, cy + s * 1.05, fill=color, width=w, arrow="both", arrowshape=shape)
         else:
             c.create_text(cx, cy, text=GLYPHS[kind], font=(ICON_FONT, 12), fill=color)
 
@@ -519,7 +598,7 @@ class Editor:
         near = (_inside(pointer, self.rect, 12 * self.u) or _inside(pointer, bar, 12 * self.u)
                 or (_inside(pointer, between) and (pointer[0] >= max(self.rect[0], bar[0]) - 12 * self.u
                                                    and pointer[0] <= min(self.rect[2], bar[2]) + 12 * self.u)))
-        if near or self.current is not None or self.erasing:
+        if near or self.current is not None or self.erasing or self._move_from is not None:
             self._outside_since = None
             self._show_bar()
         elif self.bar_shown:
@@ -561,9 +640,11 @@ class Editor:
 
     # ---------- hiện cửa sổ ----------
     def show(self):
-        win = self.win
+        win, b = self.win, self.border
         x, y, right, bottom = self.rect
-        win.geometry(f"{right - x}x{bottom - y}+{x}+{y}")
+        self.backdrop.deiconify()
+        self.backdrop.update_idletasks()  # nền mờ hiện trước, ảnh và thanh công cụ nằm trên nó
+        win.geometry(f"{right - x + 2 * b}x{bottom - y + 2 * b}+{x - b}+{y - b}")
         win.deiconify()
         win.update_idletasks()  # dời / đặt cỡ ngay, trước lift / focus (nếu không Windows bỏ lệnh dời)
         _round_corners(self.bar_win)
@@ -576,18 +657,18 @@ class Editor:
     # ---------- lựa chọn ----------
     def set_tool(self, kind):
         self.tool = kind
-        self.canvas.configure(cursor=ERASER_CURSOR if kind == "eraser" else "crosshair")
+        self.canvas.configure(cursor={"eraser": ERASER_CURSOR, "move": MOVE_CURSOR}.get(kind, "crosshair"))
         self._draw_bar()
 
     def set_color(self, color):
         self.color = color
-        if self.tool == "eraser":
+        if self.tool in ("eraser", "move"):
             self.set_tool(DEFAULT_TOOL)
         self._draw_bar()
 
     def set_width(self, base):
         self.width_base = base
-        if self.tool == "eraser":
+        if self.tool in ("eraser", "move"):
             self.set_tool(DEFAULT_TOOL)
         self._draw_bar()
 
@@ -604,10 +685,38 @@ class Editor:
 
     # ---------- vẽ và tẩy ----------
     def _to_image(self, event):
-        return event.x / self.scale, event.y / self.scale
+        return clamp_point((event.x / self.scale, event.y / self.scale), self.image.size,
+                           self.width_base * self.u / 2)
+
+    # ---------- di chuyển ảnh ----------
+    def _move_start(self, event):
+        self.canvas.focus_set()
+        self._move_from = (event.x_root, event.y_root, self.rect[0], self.rect[1])
+        self.canvas.configure(cursor=MOVE_CURSOR)
+
+    def _move_drag(self, event):
+        if self._move_from is None:
+            return
+        sx, sy, x0, y0 = self._move_from
+        self.move_to(x0 + event.x_root - sx, y0 + event.y_root - sy)
+
+    def _move_end(self, _event):
+        self._move_from = None
+        self.set_tool(self.tool)  # trả lại con trỏ của công cụ đang chọn
+
+    def move_to(self, x, y):
+        """Đặt góc trên trái của ảnh tại (x, y); ảnh luôn còn một phần trên màn hình."""
+        left, top, right, bottom = self.rect
+        x, y = keep_visible(round(x), round(y), (right - left, bottom - top), self.screen)
+        self.rect = (x, y, x + right - left, y + bottom - top)
+        self.win.geometry(f"+{x - self.border}+{y - self.border}")
+        self._place_bar()
 
     def _press(self, event):
         self.canvas.focus_set()
+        if self.tool == "move":
+            self._move_start(event)
+            return
         if self.tool == "eraser":
             self.erasing = True
             self._erase_at(event.x, event.y)
@@ -617,6 +726,9 @@ class Editor:
         self._redraw_current()
 
     def _drag(self, event):
+        if self._move_from is not None:
+            self._move_drag(event)
+            return
         if self.erasing:
             self._erase_at(event.x, event.y)
             return
@@ -631,11 +743,14 @@ class Editor:
             shape.points.append(point)
         else:
             if event.state & SHIFT_MASK:
-                point = constrain(shape.kind, shape.points[0], point)
+                point = clamp_point(constrain(shape.kind, shape.points[0], point), self.image.size, shape.width / 2)
             shape.points[-1] = point
         self._redraw_current()
 
     def _release(self, event):
+        if self._move_from is not None:
+            self._move_end(event)
+            return
         if self.erasing:
             self.erasing = False
             return
@@ -730,14 +845,16 @@ class Editor:
         return render(self.image, self.shapes)
 
     def _dialog(self, ask):
-        """Hộp thoại hiện trên cùng: tạm bỏ "luôn trên cùng" của ảnh và thanh công cụ trong lúc hỏi."""
+        """Hộp thoại hiện trên cùng: tạm bỏ "luôn trên cùng" của nền mờ và ảnh trong lúc hỏi."""
         self._hide_bar()
-        self.win.attributes("-topmost", False)
+        for window in (self.backdrop, self.win):
+            window.attributes("-topmost", False)
         try:
             return ask()
         finally:
             if not self.closed:
-                self.win.attributes("-topmost", True)
+                for window in (self.backdrop, self.win):
+                    window.attributes("-topmost", True)
                 self.win.lift()
                 self.win.focus_force()
 
@@ -796,6 +913,7 @@ class Editor:
             self._tip.destroy()
         self.bar_win.destroy()
         self.win.destroy()
+        self.backdrop.destroy()
 
 
 def toast(root, text, x, y, duration=1600):
