@@ -240,19 +240,17 @@ class KeyCaptureTests(unittest.TestCase):
         self.assertFalse(capture.wants(0x41, True, own=False))  # đã nhả hết: phím ở app khác đi qua
 
 
-class ToolbarPlacementTests(unittest.TestCase):
-    WORK = (0, 0, 1920, 1040)
+class WindowLayoutTests(unittest.TestCase):
+    def test_small_image_centered_with_glass_around(self):
+        self.assertEqual(annotate.stage_layout((300, 200), 766, 16), (766, 232, 233, 16, True))
 
-    def test_above_image_centered(self):
-        self.assertEqual(annotate.toolbar_position((400, 300, 1100, 600), (600, 44), self.WORK, 8),
-                         (450, 248))
+    def test_wide_image_fills_window_without_glass(self):
+        self.assertEqual(annotate.stage_layout((1000, 500), 766, 16), (1000, 500, 0, 0, False))
+        self.assertEqual(annotate.stage_layout((766, 40), 766, 16), (766, 40, 0, 0, False))
 
-    def test_below_when_no_room_above_then_inside(self):
-        self.assertEqual(annotate.toolbar_position((400, 10, 1100, 600), (600, 44), self.WORK, 8), (450, 608))
-        self.assertEqual(annotate.toolbar_position((0, 0, 1920, 1040), (600, 44), self.WORK, 8), (660, 8))
-
-    def test_kept_on_screen(self):
-        self.assertEqual(annotate.toolbar_position((0, 300, 100, 400), (600, 44), self.WORK, 8)[0], 8)
+    def test_fit_inside_work_area(self):
+        self.assertEqual(annotate.fit_inside(-50, 900, (800, 300), (0, 0, 1920, 1040)), (0, 740))
+        self.assertEqual(annotate.fit_inside(100, 100, (800, 300), (0, 0, 1920, 1040)), (100, 100))
 
 
 class EraserTests(unittest.TestCase):
@@ -297,10 +295,9 @@ class EraserTests(unittest.TestCase):
         self.assertEqual(self.ed.tool, "move")
         self.ed.move_to(250, 150)
         self.assertEqual(self.ed.rect, (250, 150, 550, 350))
-        self.assertLess(self.ed.bar_pos[1], 150)  # thanh công cụ đi theo, vẫn phía trên ảnh
+        self.assertLess(self.ed.bar_pos[1], 150)  # thanh tiêu đề đi theo, vẫn phía trên ảnh
         self.ed.move_to(5000, -5000)
-        x, y = self.ed.rect[:2]
-        self.assertEqual((x, y), (800 - 60, -200 + 60))
+        self.assertEqual(self.ed.win_pos, (800 - 60, 0))  # còn một phần trên màn hình, thanh tiêu đề không lọt lên trên
         self.assertEqual(len(self.ed.shapes), 2)  # di chuyển không đụng tới nét vẽ
 
     def test_drawing_past_the_edge_stops_at_the_edge(self):
@@ -316,8 +313,209 @@ class EraserTests(unittest.TestCase):
         self.ed._shortcut(type("E", (), {"state": 0, "char": "e"})())
         self.assertEqual(self.ed.tool, "eraser")
         self.ed.set_color(annotate.COLORS[2])
-        self.assertEqual(self.ed.tool, annotate.DEFAULT_TOOL)
+        self.assertEqual(self.ed.tool, "line")  # quay về công cụ vẽ vừa dùng
 
+
+
+def key(keysym, char="", state=0):
+    return type("K", (), {"keysym": keysym, "char": char, "state": state})()
+
+
+def click(x, y, state=0):
+    return type("E", (), {"x": x, "y": y, "state": state})()
+
+
+class TextLayoutTests(unittest.TestCase):
+    def shape(self, text, at=(20, 20), **style):
+        return Shape("text", "#e53935", 0, [at], text=text, style=dict(annotate.DEFAULT_TEXT_STYLE, **style))
+
+    def test_auto_size_follows_frame_size(self):
+        small = annotate.auto_text_px((300, 150))
+        mid = annotate.auto_text_px((800, 500))
+        big = annotate.auto_text_px((1920, 1080))
+        self.assertLess(small, mid)
+        self.assertLess(mid, big)
+        self.assertLessEqual(big, 48)
+        self.assertLessEqual(annotate.auto_text_px((1000, 30)), 30 * 0.45)  # ảnh dẹt: chữ không cao quá ảnh
+
+    def test_auto_size_shrinks_long_text_to_fit_inside_image(self):
+        short = annotate.text_layout(self.shape("Lỗi ở đây"), (1200, 700))
+        long = annotate.text_layout(self.shape("Vui lòng kiểm tra lại mật khẩu và tên đăng nhập của bạn nhé, rồi bấm nút Đăng nhập thêm một lần nữa"),
+                                    (1200, 700))
+        self.assertLess(long.px, short.px)
+        self.assertGreaterEqual(long.px, 12)  # không nhỏ tới mức khó đọc
+        self.assertLessEqual(long.x + long.width, 1200)
+
+    def test_manual_size_is_points_like_word_and_kept_inside(self):
+        lay = annotate.text_layout(self.shape("Xin chào", at=(580, 290), auto=False, pt=24), (600, 300))
+        self.assertEqual(lay.px, 32)  # 24 pt = 32 điểm ảnh ở 100%
+        self.assertLessEqual(lay.x + lay.width, 600)
+        self.assertLessEqual(lay.y + lay.height, 300)
+
+    def test_multiline_and_background_padding(self):
+        one = annotate.text_layout(self.shape("A"), (600, 300))
+        two = annotate.text_layout(self.shape("A\nB"), (600, 300))
+        self.assertAlmostEqual(two.height, one.height * 2)
+        padded = annotate.text_layout(self.shape("A", bg=True), (600, 300))
+        self.assertGreater(padded.pad, 0)
+        self.assertGreater(padded.width, one.width)
+
+    def test_render_draws_text_with_styles(self):
+        white = Image.new("RGB", (400, 200), "white")
+        plain = annotate.render(white, [self.shape("Chữ", bold=False)])
+        bold = annotate.render(white, [self.shape("Chữ", bold=True)])
+        self.assertNotEqual(plain.getbbox(), None)
+        dark = lambda im: sum(1 for p in im.getdata() if p != (255, 255, 255))
+        self.assertGreater(dark(plain), 50)
+        self.assertGreater(dark(bold), dark(plain))  # in đậm: nét dày hơn
+        under = annotate.render(white, [self.shape("Chữ", bold=False, underline=True)])
+        self.assertGreater(dark(under), dark(plain))
+        backed = annotate.render(Image.new("RGB", (400, 200), "black"), [self.shape("Chữ", bg=True)])
+        self.assertGreater(min(backed.getpixel((22, 22))), 200)  # nền sáng sau chữ đỏ trên ảnh tối
+
+    def test_text_layered_between_strokes(self):
+        white = Image.new("RGB", (200, 100), "white")
+        text = self.shape("■■■■", at=(10, 10), bg=True)
+        over = Shape("rect", "#000000", 30, [(0, 0), (200, 100)])
+        out = annotate.render(white, [text, over])
+        self.assertEqual(out.getpixel((5, 5)), (0, 0, 0))  # khung vẽ sau đè lên chữ
+
+    def test_caret_helpers(self):
+        self.assertEqual(annotate.caret_row_col("ab\ncd", 4), (1, 1))
+        self.assertEqual(annotate.caret_index("ab\ncd", 1, 9), 5)
+        self.assertEqual(annotate.caret_index("ab\ncd", -3, 1), 1)
+        self.assertEqual(annotate.available_fonts()[0], "Segoe UI")
+
+
+class TextToolTests(unittest.TestCase):
+    def setUp(self):
+        import tkinter as tk
+        self.root = tk.Tk()
+        self.root.withdraw()
+        self.addCleanup(self.root.destroy)
+        self.ed = annotate.Editor(self.root, Image.new("RGB", (400, 240), "white"), (100, 100, 500, 340),
+                                  screen=(Image.new("RGB", (900, 700), "gray"), (0, 0)))
+        self.ed.scale = 1.0
+
+    def type(self, text):
+        for ch in text:
+            if ch == "\n":
+                self.ed._on_key(key("Return"))
+            else:
+                self.ed._on_key(key("??", ch))
+
+    def write(self, x, y, text):
+        self.ed._press(click(x, y))
+        self.ed._release(click(x, y))
+        self.type(text)
+
+    def test_text_tool_shows_format_row(self):
+        h = self.ed.bar_size[1]
+        self.ed._shortcut(type("E", (), {"state": 0, "char": "t"})())
+        self.assertEqual(self.ed.tool, "text")
+        self.assertEqual(self.ed.bar_size[1], 2 * h)
+        keys = [item["key"] for item in self.ed.layout]
+        for k in (("font",), ("size",), ("style", "bold"), ("style", "italic"), ("style", "underline")):
+            self.assertIn(k, keys)
+        self.ed.set_tool("rect")
+        self.assertEqual(self.ed.bar_size[1], h)
+
+    def test_type_vietnamese_backspace_newline_and_undo(self):
+        self.ed.set_tool("text")
+        self.write(50, 60, "Lỗi ở đâyx")
+        self.ed._on_key(key("BackSpace"))
+        self.type("\nDòng 2")
+        self.assertEqual(self.ed.editing[0].text, "Lỗi ở đây\nDòng 2")
+        self.ed._escape()  # Esc: xong chữ, không đóng cửa sổ
+        self.assertFalse(self.ed.closed)
+        self.assertIsNone(self.ed.editing)
+        self.assertEqual([s.text for s in self.ed.shapes], ["Lỗi ở đây\nDòng 2"])
+        self.assertFalse(self.ed.copied)
+        self.assertNotEqual(self.ed.result().getpixel((52, 60)), None)
+        self.ed.undo()
+        self.assertEqual(self.ed.shapes, [])
+
+    def test_letters_are_typed_not_tool_shortcuts(self):
+        self.ed.set_tool("text")
+        self.write(50, 60, "rev1")
+        self.assertEqual(self.ed.tool, "text")
+        self.assertEqual(self.ed.color, annotate.COLORS[0])
+        self.assertEqual(self.ed.editing[0].text, "rev1")
+
+    def test_empty_text_is_dropped(self):
+        self.ed.set_tool("text")
+        self.ed._press(click(50, 60))
+        self.ed._release(click(50, 60))
+        self.ed._press(click(300, 200))  # bấm chỗ khác: chữ rỗng bỏ, bắt đầu chữ mới
+        self.ed._release(click(300, 200))
+        self.ed._finish_text()
+        self.assertEqual(self.ed.shapes, [])
+        self.assertEqual(self.ed.history, [])
+
+    def test_formatting_applies_to_text_being_typed(self):
+        self.ed.set_tool("text")
+        self.write(50, 60, "Chú ý")
+        self.ed._toggle_style("italic")
+        self.ed.set_text_style(auto=False, pt=28, font="Arial")
+        self.ed.set_color(annotate.COLORS[3])
+        self.assertEqual(self.ed.tool, "text")
+        shape = self.ed.editing[0]
+        self.assertTrue(shape.style["italic"])
+        self.assertEqual((shape.style["pt"], shape.style["font"], shape.color), (28, "Arial", annotate.COLORS[3]))
+        self.ed._finish_text()
+        self.ed.set_tool("text")
+        self.write(50, 160, "Sau")
+        self.assertTrue(self.ed.editing[0].style["italic"])  # chữ viết sau giữ định dạng vừa chọn
+
+    def test_click_existing_text_edits_and_drag_moves_with_undo(self):
+        self.ed.set_tool("text")
+        self.write(50, 60, "Cũ")
+        self.ed._finish_text()
+        shape = self.ed.shapes[0]
+        lay = annotate.text_layout(shape, self.ed.image.size)
+        inside = (lay.x + 5, lay.y + lay.height / 2)
+        self.ed._press(click(*inside))
+        self.ed._release(click(*inside))
+        self.assertIs(self.ed.editing[0], shape)
+        self.ed._on_key(key("End"))
+        self.type(" mới")
+        self.ed._finish_text()
+        self.assertEqual(self.ed.shapes[0].text, "Cũ mới")
+        self.ed._press(click(*inside))  # kéo chữ đi chỗ khác
+        self.ed._drag(click(inside[0] + 100, inside[1] + 80))
+        self.ed._release(click(inside[0] + 100, inside[1] + 80))
+        self.ed._finish_text()
+        self.assertAlmostEqual(self.ed.shapes[0].points[0][0], lay.x + 100)
+        self.ed.undo()
+        self.assertAlmostEqual(self.ed.shapes[0].points[0][0], lay.x)
+        self.ed.undo()
+        self.assertEqual(self.ed.shapes[0].text, "Cũ")
+        self.assertEqual(len(self.ed.canvas.find_withtag("all")), 2)  # ảnh nền + đúng một khối chữ
+
+    def test_eraser_removes_text_and_double_click_edits(self):
+        self.ed.set_tool("text")
+        self.write(50, 60, "Xóa tôi")
+        self.ed.set_tool("rect")  # đổi công cụ: chữ được chốt
+        self.assertEqual(len(self.ed.shapes), 1)
+        lay = annotate.text_layout(self.ed.shapes[0], self.ed.image.size)
+        inside = (lay.x + 8, lay.y + lay.height / 2)
+        self.ed._double(click(*inside))
+        self.assertEqual(self.ed.tool, "text")
+        self.assertIsNotNone(self.ed.editing)
+        self.ed.set_tool("eraser")
+        self.ed._erase_at(*inside)
+        self.assertEqual(self.ed.shapes, [])
+        self.ed.undo()
+        self.assertEqual([s.text for s in self.ed.shapes], ["Xóa tôi"])
+
+    def test_copy_finishes_text_first(self):
+        self.ed.set_tool("text")
+        self.write(50, 60, "Gửi khách")
+        with patch.object(annotate, "copy_image", return_value=True) as copied:
+            self.ed.copy()
+        out = copied.call_args[0][0]
+        self.assertGreater(sum(1 for p in out.getdata() if p != (255, 255, 255)), 50)
+        self.assertTrue(self.ed.closed)
 
 
 class FrostedBackdropTests(unittest.TestCase):
@@ -331,6 +529,48 @@ class FrostedBackdropTests(unittest.TestCase):
         self.assertLess(max(out.getpixel((200, 150))), 230)  # tối đi
         values = [out.getpixel((x, 150))[0] for x in range(100, 140)]
         self.assertLess(max(values) - min(values), 60)  # sọc đen trắng đã nhòe
+
+    def test_editor_is_one_window_glass_only_around_small_image(self):
+        import tkinter as tk
+        root = tk.Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        shot = (Image.new("RGB", (1600, 900), "gray"), (0, 0))
+        ed = annotate.Editor(root, Image.new("RGB", (300, 200), "white"), (500, 400, 800, 600), screen=shot)
+        ed.show()
+        root.update()
+        self.assertTrue(ed.glass)  # ảnh nhỏ hơn thanh công cụ: phần thừa là kính mờ
+        self.assertEqual(ed.rect, (500, 400, 800, 600))  # ảnh nằm đúng chỗ vừa chụp
+        width, height = ed.window_size
+        self.assertEqual(width, ed.bar_size[0] + 2 * ed.border)
+        self.assertEqual((root.winfo_screenwidth() > 0, ed.win.winfo_width()), (True, width))
+        # giữ chuột ở chỗ trống trên thanh tiêu đề rồi kéo: dời cả cửa sổ
+        x_empty = ed.bar_size[0] - 3
+        press = type("E", (), {"x": x_empty, "y": 10, "x_root": 900, "y_root": 300})()
+        ed._bar_press(press)
+        ed._bar_drag(type("E", (), {"x": x_empty, "y": 10, "x_root": 950, "y_root": 330})())
+        ed._bar_release(type("E", (), {"x": x_empty, "y": 10, "x_root": 950, "y_root": 330})())
+        self.assertEqual(ed.rect[:2], (550, 430))
+        # công cụ chữ: thêm hàng định dạng, cửa sổ nở lên trên, ảnh đứng yên
+        ed.set_tool("text")
+        self.assertEqual(ed.rect[:2], (550, 430))
+        # Esc: thoát ngay, không hỏi, dù đã vẽ
+        ed.copied = False
+        with patch.object(annotate.messagebox, "askyesno", side_effect=AssertionError("không được hỏi")):
+            ed._escape()
+        self.assertTrue(ed.closed)
+
+    def test_large_image_fills_window_without_glass(self):
+        import tkinter as tk
+        root = tk.Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        shot = (Image.new("RGB", (1600, 900), "gray"), (0, 0))
+        ed = annotate.Editor(root, Image.new("RGB", (900, 400), "white"), (100, 200, 1000, 600), screen=shot)
+        self.assertFalse(ed.glass)
+        self.assertEqual(ed.window_size, (900 + 2 * ed.border, ed.bar_size[1] + 400 + 2 * ed.border))
+        ed.copied = True
+        ed.close()
 
     def test_clamp_and_keep_visible(self):
         self.assertEqual(annotate.clamp_point((-5, 250), (300, 200)), (0, 200))
