@@ -688,6 +688,11 @@ def message_listener():
         log(f"Không khởi tạo được clipboard listener: {ctypes.WinError(ctypes.get_last_error())!r}")
         return
     listener_hwnd = hwnd
+    # Cửa sổ của app đang được chọn thì tạm ngừng Raw Input: UniKey mới bỏ dấu được khi viết chữ lên ảnh
+    keywatch.on_listen_error = lambda: log(
+        f"Không bật lại được nhận phím: {ctypes.WinError(ctypes.get_last_error())!r}")
+    if not keywatch.watch_foreground():
+        log("Không theo dõi được cửa sổ đang chọn: gõ tiếng Việt trong cửa sổ của app có thể không bỏ dấu")
     apply_keywatch()
     message = wintypes.MSG()
     while user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:

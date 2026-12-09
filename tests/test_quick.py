@@ -287,6 +287,71 @@ class KeyGateTests(unittest.TestCase):
         self.assertEqual(len(self.sent), 2)
 
 
+class OwnWindowListeningTests(unittest.TestCase):
+    """Cửa sổ của app được chọn: tạm gỡ Raw Input bàn phím để UniKey bỏ dấu được (hook + Raw Input
+    trong cùng tiến trình làm UniKey gõ ra nguyên văn "tieengs")."""
+
+    def setUp(self):
+        self.calls = []
+        self.ok = True
+        for name in ("_own_foreground", "_listen_hwnd"):
+            self.addCleanup(setattr, keywatch, name, getattr(keywatch, name))
+        keywatch._own_foreground, keywatch._listen_hwnd = False, None
+        for target, value in (("_register_keyboard", self.register), ("_set_gate_hook", lambda enabled: True),
+                              ("_watch_mouse", lambda enabled: None)):
+            patcher = patch.object(keywatch, target, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def register(self, hwnd, enabled):
+        self.calls.append((hwnd, enabled))
+        return self.ok
+
+    def test_own_window_pauses_and_other_app_resumes(self):
+        self.assertTrue(keywatch.set_listening(42, True))
+        self.assertEqual(self.calls, [(42, True)])
+        with patch.object(keywatch.hold, "reset") as reset:
+            self.assertTrue(keywatch.set_own_foreground(True))
+        reset.assert_called_once()  # lúc nhả phím giữ không còn được báo
+        self.assertTrue(keywatch.set_own_foreground(True))  # vẫn cửa sổ của app: không đăng ký lại
+        self.assertTrue(keywatch.set_own_foreground(False))
+        self.assertEqual(self.calls, [(42, True), (42, False), (42, True)])
+
+    def test_turning_on_inside_own_window_waits_for_other_app(self):
+        keywatch.set_own_foreground(True)
+        self.assertTrue(keywatch.set_listening(42, True))
+        self.assertEqual(self.calls, [])
+        self.assertEqual(keywatch._listen_hwnd, 42)
+        keywatch.set_own_foreground(False)
+        self.assertEqual(self.calls, [(42, True)])
+
+    def test_not_listening_registers_nothing(self):
+        keywatch.set_own_foreground(True)
+        keywatch.set_own_foreground(False)
+        self.assertEqual(self.calls, [])
+
+    def test_failed_resume_is_reported(self):
+        keywatch.set_listening(42, True)
+        keywatch.set_own_foreground(True)
+        self.ok = False
+        errors = []
+        with patch.object(keywatch, "_is_own_window", return_value=False), \
+                patch.object(keywatch, "on_listen_error", lambda: errors.append(1)):
+            keywatch._on_foreground(None, keywatch.EVENT_SYSTEM_FOREGROUND, 7, 0, 0, 0, 0)
+        self.assertEqual(errors, [1])
+
+    def test_hold_reset_forgets_pending_hold(self):
+        timers = FakeTimers()
+        fired = []
+        hold = keywatch.KeyHold(start_timer=timers, alone=lambda: True)
+        hold.enabled, hold.on_hold = True, lambda: fired.append(1)
+        hold.key(keywatch.VK_SHIFT, True)
+        hold.reset()
+        timers.fire()
+        self.assertEqual(fired, [])
+        self.assertFalse(hold._holding)
+
+
 class TranslateImageTests(unittest.TestCase):
     def setUp(self):
         translator.clear_gemini_cache()

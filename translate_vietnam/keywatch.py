@@ -137,6 +137,13 @@ user32.GetAsyncKeyState.restype = ctypes.c_short
 user32.GetForegroundWindow.restype = wintypes.HWND
 user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
 user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+WINEVENTPROC = ctypes.WINFUNCTYPE(None, wintypes.HANDLE, wintypes.DWORD, wintypes.HWND, wintypes.LONG,
+                                  wintypes.LONG, wintypes.DWORD, wintypes.DWORD)
+user32.SetWinEventHook.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.HMODULE, WINEVENTPROC,
+                                   wintypes.DWORD, wintypes.DWORD, wintypes.DWORD]
+user32.SetWinEventHook.restype = wintypes.HANDLE
+EVENT_SYSTEM_FOREGROUND = 0x0003
+WINEVENT_OUTOFCONTEXT = 0x0000
 
 _lock = threading.Lock()
 _last_cut = float("-inf")
@@ -206,7 +213,10 @@ def _down(vk):
 
 def _foreground_is_own_app():
     """Cắt chữ trong chính Bảng điều khiển (ví dụ ô API key) thì không sửa."""
-    hwnd = user32.GetForegroundWindow()
+    return _is_own_window(user32.GetForegroundWindow())
+
+
+def _is_own_window(hwnd):
     if not hwnd:
         return False
     pid = wintypes.DWORD()
@@ -269,6 +279,12 @@ class KeyHold:
         self._spoiled = False  # lần giữ này đã kèm phím / chuột khác, hoặc đã mở khung
         self._fired = False  # lần giữ này đã mở khung
         self._last_press = float("-inf")
+
+    def reset(self):
+        """Quên lần giữ phím đang dở (ngừng nghe giữa chừng: có thể không thấy lúc nhả phím)."""
+        with self._lock:
+            self._token += 1  # hẹn giờ đang chờ không mở khung nữa
+            self._holding = self._spoiled = False
 
     @property
     def fired(self):
@@ -530,15 +546,70 @@ def handle_raw_input(lparam):
         pass
 
 
+_own_foreground = False  # cửa sổ của app đang được chọn: Raw Input bàn phím đang tạm gỡ
+_foreground_hook = None
+
+
+def _register_keyboard(hwnd, enabled) -> bool:
+    device = RAWINPUTDEVICE(HID_USAGE_PAGE_GENERIC, HID_USAGE_KEYBOARD,
+                            RIDEV_INPUTSINK if enabled else RIDEV_REMOVE, hwnd if enabled else None)
+    return bool(user32.RegisterRawInputDevices(ctypes.byref(device), 1, ctypes.sizeof(RAWINPUTDEVICE)))
+
+
 def set_listening(hwnd, enabled) -> bool:
     """Bật / tắt nghe bàn phím cho cửa sổ ẩn hwnd. Gọi trên luồng sở hữu cửa sổ đó."""
     global _listen_hwnd
-    device = RAWINPUTDEVICE(HID_USAGE_PAGE_GENERIC, HID_USAGE_KEYBOARD,
-                            RIDEV_INPUTSINK if enabled else RIDEV_REMOVE, hwnd if enabled else None)
-    ok = bool(user32.RegisterRawInputDevices(ctypes.byref(device), 1, ctypes.sizeof(RAWINPUTDEVICE)))
+    if enabled and _own_foreground:
+        ok = True  # cửa sổ của app đang được chọn: đăng ký khi người dùng chuyển sang app khác
+    else:
+        ok = _register_keyboard(hwnd, enabled)
     _listen_hwnd = hwnd if enabled and ok else None
     if not enabled:
         consume_cut()
         _watch_mouse(False)
     ok = _set_gate_hook(bool(_listen_hwnd) and hold.enabled and hold.gate_target() is not None) and ok
     return ok
+
+
+def set_own_foreground(own) -> bool:
+    """Cửa sổ của app (cửa sổ vẽ, Bảng điều khiển...) vừa được chọn / vừa rời đi.
+
+    Khi tiến trình vừa có hook bàn phím (phím giữ Space, phím tắt có Win) vừa đăng ký Raw Input bàn phím,
+    UniKey / EVKey không bỏ dấu được trong cửa sổ của chính tiến trình đó (gõ "tieengs" ra nguyên văn).
+    Trong cửa sổ của app không cần nghe phím (Ctrl+X, giữ phím chỉ dùng cho app khác), nên tạm gỡ
+    Raw Input bàn phím, chuyển sang app khác thì đăng ký lại. Trả về False nếu đăng ký lại không được.
+    Gọi trên luồng sở hữu cửa sổ nghe."""
+    global _own_foreground
+    own = bool(own)
+    if own == _own_foreground:
+        return True
+    _own_foreground = own
+    if not _listen_hwnd:
+        return True
+    if own:
+        hold.reset()  # lúc nhả phím không còn được báo
+        consume_cut()
+    return _register_keyboard(_listen_hwnd, not own) or own
+
+
+@WINEVENTPROC
+def _on_foreground(_hook_handle, _event, hwnd, _object, _child, _thread, _time):
+    try:
+        if not set_own_foreground(_is_own_window(hwnd)) and on_listen_error:
+            on_listen_error()
+    except Exception:
+        pass
+
+
+on_listen_error = None  # hàm(): đăng ký lại Raw Input không được (app ghi log)
+
+
+def watch_foreground() -> bool:
+    """Theo dõi cửa sổ đang được chọn để gọi set_own_foreground. Gọi một lần trên luồng cửa sổ nghe
+    (luồng có vòng nhận message: Windows gọi lại trên luồng này)."""
+    global _foreground_hook
+    if not _foreground_hook:
+        _foreground_hook = user32.SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None,
+                                                  _on_foreground, 0, 0, WINEVENT_OUTOFCONTEXT)
+    set_own_foreground(_foreground_is_own_app())
+    return bool(_foreground_hook)

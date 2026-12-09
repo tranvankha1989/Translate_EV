@@ -92,7 +92,7 @@ Dùng khi gửi ảnh màn hình cho khách hàng, đồng nghiệp: khoanh ch�
 - Nếu chưa sửa xong hoặc không sửa được (mất mạng, hết lượt, kết quả khác bản gốc quá nhiều), `Ctrl+V` dán lại đúng đoạn bạn đã cắt, không mất chữ.
 - Không sửa đoạn chỉ có một từ, nội dung riêng tư (mật khẩu, token...) và nội dung cắt từ trình soạn code, cửa sổ lệnh, Excel. Danh sách app bỏ qua đổi được ở Mở rộng → **Bảo vệ dữ liệu**.
 - Bật / tắt ở phần Điều khiển, hoặc chuột phải vào icon → *Sửa chính tả khi nhấn Ctrl+X*.
-- Để nhận ra `Ctrl+X` và lúc giữ phím, app dùng Raw Input của Windows ở chế độ chỉ nghe: không chặn hay làm chậm bàn phím, chỉ ghi lại thời điểm nhấn `Ctrl+X` / `Ctrl+C` và lúc giữ / nhả phím giữ (chuột chỉ được nghe trong lúc đang giữ phím đó), không lưu phím nào khác. Tắt cả hai tính năng thì app ngừng nghe bàn phím.
+- Để nhận ra `Ctrl+X` và lúc giữ phím, app dùng Raw Input của Windows ở chế độ chỉ nghe: không chặn hay làm chậm bàn phím, chỉ ghi lại thời điểm nhấn `Ctrl+X` / `Ctrl+C` và lúc giữ / nhả phím giữ (chuột chỉ được nghe trong lúc đang giữ phím đó), không lưu phím nào khác. Tắt cả hai tính năng thì app ngừng nghe bàn phím. Khi đang dùng cửa sổ của chính app (cửa sổ vẽ, Bảng điều khiển), app tạm ngừng nghe để UniKey / EVKey bỏ dấu bình thường, chuyển sang app khác thì nghe lại.
 
 ## Điều khiển
 
