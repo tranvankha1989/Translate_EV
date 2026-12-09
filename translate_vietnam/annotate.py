@@ -21,7 +21,7 @@ from tkinter import filedialog, messagebox
 
 from PIL import Image, ImageColor, ImageDraw, ImageFilter, ImageFont, ImageGrab, ImageTk
 
-from . import selection
+from . import cursors, selection
 
 # (mã, chú thích, phím chọn nhanh)
 TOOLS = (
@@ -595,8 +595,13 @@ class Editor:
         frame_b = b if glass else 0  # viền mảnh quanh ảnh khi có kính mờ: biết rõ ảnh đã cắt
         frame = tk.Frame(self.stage, bg=BORDER, bd=0, highlightthickness=0)
         self.photo = ImageTk.PhotoImage(shown, master=win)
-        self.canvas = tk.Canvas(frame, width=shown.width, height=shown.height, highlightthickness=0, bd=0,
-                                cursor="crosshair")
+        self.canvas = tk.Canvas(frame, width=shown.width, height=shown.height, highlightthickness=0, bd=0)
+        self.draw_cursor = cursors.crosshair(self.u)  # chữ thập trắng viền đen: thấy rõ trên mọi ảnh
+        try:
+            self.canvas.configure(cursor=self.draw_cursor)
+        except tk.TclError:
+            self.draw_cursor = cursors.FALLBACK
+            self.canvas.configure(cursor=self.draw_cursor)
         self.canvas.pack(padx=frame_b, pady=frame_b)
         self.stage.create_window(ix - frame_b, iy - frame_b, window=frame, anchor="nw")
         self.canvas.create_image(0, 0, image=self.photo, anchor="nw")
@@ -952,7 +957,7 @@ class Editor:
             self.last_draw_tool = kind
         self.tool = kind
         self.canvas.configure(cursor={"eraser": ERASER_CURSOR, "move": MOVE_CURSOR,
-                                      "text": TEXT_CURSOR}.get(kind, "crosshair"))
+                                      "text": TEXT_CURSOR}.get(kind, self.draw_cursor))
         self._update_bar()
 
     def set_color(self, color):

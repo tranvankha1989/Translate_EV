@@ -402,8 +402,8 @@ class ControlPanel:
         snip_box.bind("<<ComboboxSelected>>", lambda e: self._snip_key_selected())
         ttk.Button(snip, text="Chụp ngay", command=self._snip_now).grid(row=0, column=2, padx=(6, 0), pady=3)
         ttk.Label(snip, style="Hint.TLabel", wraplength=320, text=(
-            "Kéo chọn vùng, vẽ khung, hình tròn, đường thẳng, mũi tên rồi nhấn Ctrl+C và dán (Ctrl+V) "
-            "vào Zalo, email…")).grid(row=1, column=0, columnspan=3, sticky="w", pady=(0, 4))
+            "Kéo chọn vùng: ảnh tự chép vào clipboard, dán (Ctrl+V) ngay vào Zalo, email… Vẽ thêm khung, "
+            "mũi tên thì nhấn Ctrl+C để chép lại ảnh đã vẽ.")).grid(row=1, column=0, columnspan=3, sticky="w", pady=(0, 4))
 
 
         system = ttk.Frame(outer)
@@ -1134,7 +1134,9 @@ class ControlPanel:
             "F8...). Phím giữ là Space hoặc phím có chữ: giữ phím không gõ thêm chữ hay cuộn trang; nhấn "
             "nhanh vẫn gõ bình thường (lúc nhả phím).\n\n"
             "Chụp màn hình và vẽ lên ảnh (gửi khách hàng, chỉ chỗ cần bấm...):\n"
-            f"1. {snip_how} (hoặc chuột phải icon → Chụp màn hình để vẽ), kéo chuột chọn vùng cần chụp.\n"
+            f"1. {snip_how} (hoặc chuột phải icon → Chụp màn hình để vẽ), kéo chuột chọn vùng cần chụp "
+            "(con trỏ là dấu chữ thập trắng viền đen). Thả chuột: ảnh vừa cắt tự chép vào clipboard, chỉ cần "
+            "cắt ảnh thì dán (Ctrl+V) luôn.\n"
             "2. Ảnh vừa cắt hiện trong một cửa sổ gọn đúng chỗ vừa chụp, thanh công cụ là thanh tiêu đề. Ảnh nhỏ "
             "thì phần thừa xung quanh là kính mờ; ảnh lớn lấp kín cửa sổ. Màn hình phía sau không bị phủ mờ, các "
             "app khác vẫn dùng được. Dời cửa sổ: giữ chuột ở chỗ trống trên thanh công cụ rồi kéo, hoặc giữ chuột "
@@ -1145,7 +1147,7 @@ class ControlPanel:
             "của thanh công cụ: chọn font, cỡ chữ (Tự động: cỡ vừa đọc theo khung hình, chữ dài tự thu nhỏ cho lọt "
             "trong ảnh), in đậm (Ctrl+B), nghiêng (Ctrl+I), gạch chân (Ctrl+U), gạch ngang, nền sau chữ; màu chữ "
             "chọn ở ô màu. Bấm vào chữ đã viết để sửa, kéo để dời chỗ.\n"
-            "3. Nhấn Ctrl+C: ảnh đã vẽ vào clipboard, cửa sổ tự đóng. Dán (Ctrl+V) vào Zalo, email, Word... "
+            "3. Có vẽ thêm thì nhấn Ctrl+C: ảnh đã vẽ thay ảnh gốc trong clipboard, cửa sổ tự đóng. Dán (Ctrl+V) vào Zalo, email, Word... "
             "Muốn giữ file ảnh: bấm \"Lưu…\" (Ctrl+S).\n\n"
             "Sửa chính tả, câu văn (cần API key Gemini):\n"
             "1. Bôi đen đoạn văn và nhấn Ctrl+X.\n"

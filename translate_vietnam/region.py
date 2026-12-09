@@ -1,13 +1,13 @@
 """Chọn vùng màn hình cần dịch (hoặc cần chụp để vẽ), giống công cụ chụp màn hình của Windows.
 
-Màn hình bị phủ mờ, con trỏ thành dấu chữ thập; kéo chuột quanh đoạn chữ, vùng đang chọn
-hiện rõ. Thả chuột: chụp vùng đó. Esc hoặc chuột phải: hủy. Chạy trên luồng giao diện (tkinter).
+Màn hình bị phủ mờ, con trỏ thành dấu chữ thập trắng viền đen (nền nào cũng thấy); kéo chuột
+quanh đoạn chữ, vùng đang chọn hiện rõ. Thả chuột: chụp vùng đó. Esc hoặc chuột phải: hủy. Chạy trên luồng giao diện (tkinter).
 """
 import tkinter as tk
 
 from PIL import ImageGrab
 
-from . import selection
+from . import cursors, selection
 
 KEY = "#ff00fe"  # màu "trong suốt": vùng đang chọn không bị phủ mờ
 SHADE = "#0b0f14"
@@ -42,7 +42,8 @@ class RegionPicker:
         win.attributes("-topmost", True)
         win.attributes("-alpha", ALPHA)
         win.attributes("-transparentcolor", KEY)
-        canvas = tk.Canvas(win, bg=SHADE, highlightthickness=0, bd=0, cursor="crosshair")
+        canvas = tk.Canvas(win, bg=SHADE, highlightthickness=0, bd=0)
+        cursors.apply(canvas, max(1.0, win.winfo_fpixels("1i") / 96))  # mặc định của Windows trùng màu nền tối
         canvas.pack(fill="both", expand=True)
         canvas.bind("<ButtonPress-1>", self._press)
         canvas.bind("<B1-Motion>", self._drag)

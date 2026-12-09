@@ -12,7 +12,7 @@ Copy một lần vẫn là copy bình thường.
 - Chạy nền ở khay hệ thống, có Bảng điều khiển gọn (nút **Mở rộng** để hiện thêm tùy chọn).
 - **Dịch khi nhấn `Ctrl+C` hai lần** (mặc định), hoặc dịch mọi lần copy, hoặc **bấm phím tự chọn** (đổi ở ô *Dịch khi*). Chọn *Bấm phím tự chọn…* rồi bấm phím hoặc tổ hợp phím muốn dùng (F1–F24, hoặc chữ / số kèm Ctrl, Alt, Win; ví dụ `F6`, `Ctrl+Q`, `Alt+D`) và bấm **Lưu**. Sau đó chỉ cần bôi đen chữ rồi bấm phím đó: app tự copy và dịch, còn `Ctrl+C` lại là copy bình thường.
 - **Dịch vùng màn hình bằng cách giữ `Shift`** (đổi được phím và thời gian giữ): giữ phím Shift, kéo khung quanh đoạn chữ (như công cụ chụp màn hình của Windows), bản dịch hiện ngay dưới khung. Dùng được cho mọi tài liệu, kể cả PDF không cho copy, PDF scan, ảnh.
-- **Chụp màn hình và vẽ lên ảnh** (`Ctrl+Alt+D`, tự chọn phím khác được): kéo chọn vùng, vẽ khung chữ nhật, hình tròn, đường thẳng, mũi tên, viết chữ (chọn font, cỡ, đậm, nghiêng, gạch chân như Word), rồi nhấn `Ctrl+C` và dán thẳng vào Zalo, email. Không cần chụp rồi mở Paint.
+- **Chụp màn hình và vẽ lên ảnh** (`Ctrl+Alt+D`, tự chọn phím khác được): kéo chọn vùng là ảnh đã vào clipboard (chỉ cần cắt ảnh thì dán luôn); muốn chỉ rõ thì vẽ khung chữ nhật, hình tròn, đường thẳng, mũi tên, viết chữ (chọn font, cỡ, đậm, nghiêng, gạch chân như Word), rồi nhấn `Ctrl+C` và dán thẳng vào Zalo, email. Không cần chụp rồi mở Paint.
 - **Sửa chính tả, câu văn khi nhấn `Ctrl+X`** (cần API key Gemini): sửa lỗi chính tả, dấu tiếng Việt (kể cả gõ không dấu), ngữ pháp, dấu câu; viết lại câu vụng cho tự nhiên, không bay bổng; giữ nguyên ngôn ngữ, ý và giọng văn.
 - Chế độ **Tự động hai chiều**: tiếng Việt → tiếng Anh, tiếng Anh và ngôn ngữ khác → tiếng Việt.
 - Chế độ cố định **Sang tiếng Việt** / **Sang tiếng Anh**, và **Tắt** để copy bình thường.
@@ -62,9 +62,9 @@ Cài không hỏi (cho quản trị viên): `TranslateVietnam.exe --install-to "
 
 Dùng khi gửi ảnh màn hình cho khách hàng, đồng nghiệp: khoanh chỗ lỗi, chỉ mũi tên vào nút cần bấm.
 
-1. Nhấn `Ctrl+Alt+D` (hoặc chuột phải vào icon → *Chụp màn hình để vẽ*, hoặc nút **Chụp ngay** trong Bảng điều khiển): màn hình mờ đi, kéo chuột chọn vùng cần chụp. `Esc` hoặc chuột phải để hủy.
+1. Nhấn `Ctrl+Alt+D` (hoặc chuột phải vào icon → *Chụp màn hình để vẽ*, hoặc nút **Chụp ngay** trong Bảng điều khiển): màn hình mờ đi, con trỏ thành dấu chữ thập trắng viền đen (nền tối hay sáng đều thấy rõ), kéo chuột chọn vùng cần chụp. `Esc` hoặc chuột phải để hủy. Thả chuột là **ảnh vừa cắt đã nằm trong clipboard**: chỉ cần cắt ảnh thì dán `Ctrl+V` luôn, không phải bấm gì thêm.
 2. Ảnh vừa cắt hiện trong một cửa sổ gọn, nằm đúng chỗ vừa chụp. Thanh công cụ là thanh tiêu đề của cửa sổ. Ảnh nhỏ hơn thanh công cụ thì nằm giữa, có viền mảnh, phần thừa xung quanh là kính mờ (thấy lờ mờ phía sau); ảnh lớn thì lấp kín cửa sổ, không có kính mờ. Màn hình phía sau không bị phủ mờ: các app khác vẫn dùng bình thường. Chọn công cụ: **khung chữ nhật**, **hình tròn / elip**, **đường thẳng**, **mũi tên**, **bút vẽ tự do**, **viết chữ**, **tẩy**; chọn màu (đỏ, vàng, xanh lá, xanh dương, đen, trắng) và độ đậm (mảnh, vừa, đậm), rồi kéo chuột trên ảnh.
-3. Nhấn `Ctrl+C` (hoặc nút **Sao chép**): ảnh đã vẽ vào clipboard, cửa sổ tự đóng. Dán bằng `Ctrl+V` vào Zalo, Messenger, Outlook, Gmail, Word, Excel...
+3. Có vẽ thêm thì nhấn `Ctrl+C` (hoặc nút **Sao chép**): ảnh đã vẽ thay ảnh gốc trong clipboard, cửa sổ tự đóng. Dán bằng `Ctrl+V` vào Zalo, Messenger, Outlook, Gmail, Word, Excel...
 
 - Giữ `Shift` khi kéo: hình vuông, hình tròn đều, đường thẳng / mũi tên bám góc 45°.
 - Kéo lố ra ngoài ảnh: nét vẽ dừng ở mép ảnh, không bị cắt cụt.
@@ -189,6 +189,7 @@ Translate Vietnam/
 │   ├── region.py           Lớp phủ mờ để kéo chọn vùng màn hình cần dịch
 │   ├── popup.py            Khung bản dịch ngay dưới vùng đã chọn
 │   ├── annotate.py         Cửa sổ vẽ lên ảnh chụp (khung, tròn, đường thẳng, mũi tên) và chép ảnh
+│   ├── cursors.py          Con trỏ chữ thập trắng viền đen, thấy rõ trên lớp phủ mờ và mọi ảnh
 │   ├── selection.py        Tọa độ màn hình, vị trí khung, nối dòng chữ bị ngắt
 │   ├── ocr.py              Bộ đọc chữ của Windows (dự phòng khi Gemini hết lượt)
 │   ├── config.py           Cài đặt người dùng, phiên bản, thông tin tác giả

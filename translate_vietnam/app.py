@@ -49,7 +49,8 @@ HOTKEY_KEYS = ("hotkey_vi", "hotkey_en", "hotkey_toggle", "hotkey_region", "hotk
 HOTKEY_NAMES = {"hotkey_vi": "Sang tiếng Việt", "hotkey_en": "Sang tiếng Anh", "hotkey_toggle": "Bật/tắt dịch",
                 "hotkey_region": "Dịch vùng màn hình", "hotkey_snip": "Chụp màn hình để vẽ",
                 "trigger_key": "Phím dịch"}
-SNIP_HINT = "Kéo chuột chọn vùng cần chụp, sau đó vẽ khung, mũi tên lên ảnh   ·   Esc: hủy"
+SNIP_HINT = "Kéo chuột chọn vùng cần chụp (ảnh tự chép vào clipboard), sau đó vẽ khung, mũi tên nếu cần   ·   Esc: hủy"
+SNIP_COPIED = "Đã chép ảnh · Ctrl+V để dán ngay · vẽ thêm thì nhấn Ctrl+C để chép lại"
 REGION_MAX_SIDE = 2400  # ảnh vùng chọn lớn hơn thì thu nhỏ trước khi gửi Gemini (vẫn đủ nét để đọc)
 OCR_MIN_SIDE = 1000  # ảnh nhỏ hơn thì phóng to gấp đôi cho bộ đọc chữ của Windows đọc chính xác hơn
 MAX_WORKERS = 3
@@ -817,16 +818,24 @@ def start_snip(delay_ms=0):
 
 
 def on_snip_picked(box, image):
-    """Lớp phủ trả về vùng đã chụp: mở cửa sổ vẽ (đang chạy trên luồng giao diện)."""
+    """Lớp phủ trả về vùng đã chụp: chép ngay ảnh vào clipboard (chỉ cần cắt ảnh thì dán luôn),
+    rồi mở cửa sổ vẽ; vẽ thêm thì nhấn Ctrl+C để chép lại ảnh đã vẽ (đang chạy trên luồng giao diện)."""
     if box is None:
         return
     if image is None:
         notify("Không chụp được vùng màn hình. Hãy thử lại.")
         return
     from . import annotate
+    copied = annotate.copy_image(image)
+    if not copied:
+        log("Chụp màn hình: clipboard đang bị phần mềm khác giữ, chưa chép được ảnh vừa chụp")
     editor = annotate.Editor(tk_root, image, box, window_icon,
                              on_copied=lambda x, y: annotate.toast(tk_root, "Đã chép ảnh · nhấn Ctrl+V để dán", x, y))
     editor.show()
+    if copied:
+        left, _, right, bottom = editor.rect
+        annotate.toast(tk_root, SNIP_COPIED, (left + right) // 2, bottom - round(28 * editor.u), duration=2200)
+        editor._refocus()  # dòng báo không được lấy bàn phím của cửa sổ vẽ (Ctrl+C, phím chọn công cụ)
 
 
 def on_region_picked(box, image):

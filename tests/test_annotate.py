@@ -1,10 +1,11 @@
 import math
+import struct
 import unittest
 from unittest.mock import patch
 
 from PIL import Image
 
-from translate_vietnam import annotate, app, config, region
+from translate_vietnam import annotate, app, config, cursors, region
 from translate_vietnam.annotate import Shape
 
 
@@ -123,6 +124,105 @@ class SnipWiringTests(unittest.TestCase):
             app.on_snip_picked((0, 0, 10, 10), None)
         editor.assert_not_called()
         notify.assert_called_once()
+
+    def _pick(self, copied):
+        """Chụp xong một vùng: trả về (thứ tự các bước, ảnh đã chép, dòng báo đã hiện)."""
+        steps, toasts = [], []
+        image = Image.new("RGB", (40, 30), "red")
+
+        class Editor:
+            def __init__(self, *args, **kwargs):
+                steps.append("editor")
+                self.rect, self.u = (100, 100, 140, 130), 1.0
+
+            def show(self):
+                steps.append("show")
+
+            def _refocus(self):
+                steps.append("refocus")
+
+        def copy(img, *args, **kwargs):
+            steps.append("copy")
+            self.assertIs(img, image)
+            return copied
+
+        with patch.object(annotate, "Editor", Editor), patch.object(annotate, "copy_image", copy), \
+                patch.object(annotate, "toast", lambda root, text, x, y, **kw: toasts.append((text, x))), \
+                patch.object(app, "log"):
+            app.on_snip_picked((100, 100, 140, 130), image)
+        return steps, toasts
+
+    def test_capture_is_copied_before_editor_opens(self):
+        steps, toasts = self._pick(copied=True)
+        self.assertEqual(steps, ["copy", "editor", "show", "refocus"])  # dòng báo không lấy mất bàn phím
+        self.assertEqual(toasts, [(app.SNIP_COPIED, 120)])
+
+    def test_busy_clipboard_still_opens_editor_without_toast(self):
+        steps, toasts = self._pick(copied=False)
+        self.assertEqual(steps, ["copy", "editor", "show"])
+        self.assertEqual(toasts, [])
+
+
+class CrosshairCursorTests(unittest.TestCase):
+    def test_white_core_black_outline_clear_centre(self):
+        image = cursors.crosshair_image(32)
+        self.assertEqual(image.getpixel((16, 16))[3], 0)  # tâm hở: thấy điểm đang chọn
+        self.assertEqual(image.getpixel((16, 8)), (255, 255, 255, 255))
+        self.assertEqual(image.getpixel((15, 8)), (0, 0, 0, 255))
+        self.assertEqual(image.getpixel((17, 8)), (0, 0, 0, 255))
+        self.assertEqual(image.getpixel((8, 16)), (255, 255, 255, 255))
+        self.assertEqual(image.getpixel((0, 0))[3], 0)
+        self.assertEqual(cursors.crosshair_image(64).getpixel((32, 16))[:3], (255, 255, 255))
+
+    def test_cur_file_layout(self):
+        data = cursors.cur_bytes(cursors.crosshair_image(32), (16, 16))
+        reserved, kind, count = struct.unpack("<HHH", data[:6])
+        self.assertEqual((reserved, kind, count), (0, 2, 1))  # 2: tệp con trỏ
+        width, height, _, _, hx, hy, size, offset = struct.unpack("<BBBBHHII", data[6:22])
+        self.assertEqual((width, height, hx, hy, offset), (32, 32, 16, 16, 22))
+        self.assertEqual(size, len(data) - 22)
+        self.assertEqual(struct.unpack("<IiiHH", data[22:38]), (40, 32, 64, 1, 32))
+        self.assertEqual(len(data), 22 + 40 + 32 * 32 * 4 + 4 * 32)
+
+    def test_cursor_file_written_once_and_loads_in_tk(self):
+        import os
+        import tempfile
+        import tkinter as tk
+        base = tempfile.mkdtemp()
+        spaced = os.path.join(base, "co dau cach")
+        spec = cursors.crosshair.__wrapped__(1.0, spaced)
+        self.assertEqual(spec, ("@" + os.path.join(spaced, "crosshair32.cur").replace("\\", "/"),))
+        self.assertTrue(os.path.exists(spec[0][1:]))
+        accented = cursors.crosshair.__wrapped__(1.0, os.path.join(base, "Trần Văn"))
+        self.assertTrue(accented == cursors.FALLBACK or accented[0].isascii())  # tên ngắn 8.3, không dấu
+        import gc
+        root = tk.Tk()
+        try:
+            canvas = tk.Canvas(root)
+            canvas.configure(cursor=spec)  # đường dẫn có dấu cách vẫn nạp được
+            canvas.configure(cursor=accented)
+            cursors.apply(canvas)
+        finally:
+            root.destroy()
+            del canvas, root
+            gc.collect()  # Tk phải được dọn trên luồng chính, không để luồng khác dọn khi thoát
+        self.assertEqual(cursors.cursor_size(1.5), 64)
+        self.assertEqual(cursors.cursor_size(9), 96)
+
+    def test_accented_folder_without_short_name_moves_to_plain_folder(self):
+        import os
+        import tempfile
+        base = tempfile.mkdtemp()
+        plain = os.path.join(base, "public")
+        with patch.object(cursors, "candidate_folders", return_value=[os.path.join(base, "Trần"), plain]), \
+                patch.object(cursors, "short_path", side_effect=lambda p: p):
+            spec = cursors.crosshair.__wrapped__(1.0)
+        self.assertEqual(spec, ("@" + os.path.join(plain, "crosshair32.cur").replace("\\", "/"),))
+
+    def test_falls_back_to_builtin_cross(self):
+        with patch.object(cursors.os, "makedirs", side_effect=OSError):
+            folder = __file__ + ".missing"
+            self.assertEqual(cursors.crosshair.__wrapped__(1.0, folder), cursors.FALLBACK)
 
 
 class SnipKeyTests(unittest.TestCase):
