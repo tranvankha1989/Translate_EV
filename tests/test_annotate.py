@@ -513,7 +513,7 @@ class TextToolTests(unittest.TestCase):
         h = self.ed.bar_size[1]
         self.ed._shortcut(type("E", (), {"state": 0, "char": "t"})())
         self.assertEqual(self.ed.tool, "text")
-        self.assertEqual(self.ed.bar_size[1], 2 * h)
+        self.assertEqual(self.ed.bar_size[1], h + round(annotate.BAR_H * self.ed.u))  # thêm hàng định dạng chữ
         keys = [item["key"] for item in self.ed.layout]
         for k in (("font",), ("size",), ("style", "bold"), ("style", "italic"), ("style", "underline")):
             self.assertIn(k, keys)
@@ -576,7 +576,7 @@ class TextToolTests(unittest.TestCase):
         inside = (lay.x + 5, lay.y + lay.height / 2)
         self.ed._press(click(*inside))
         self.ed._release(click(*inside))
-        self.assertIs(self.ed.editing[0], shape)
+        self.assertEqual(self.ed.editing[0], shape)  # sửa trên bản sao, bản cũ giữ cho hoàn tác
         self.ed._on_key(key("End"))
         self.type(" mới")
         self.ed._finish_text()
@@ -666,9 +666,11 @@ class FrostedBackdropTests(unittest.TestCase):
         root.withdraw()
         self.addCleanup(root.destroy)
         shot = (Image.new("RGB", (1600, 900), "gray"), (0, 0))
-        ed = annotate.Editor(root, Image.new("RGB", (900, 400), "white"), (100, 200, 1000, 600), screen=shot)
+        ed = annotate.Editor(root, Image.new("RGB", (1400, 400), "white"), (100, 200, 1500, 600), screen=shot)
+        ed.scale = 1.0
+        ed._relayout()
         self.assertFalse(ed.glass)
-        self.assertEqual(ed.window_size, (900 + 2 * ed.border, ed.bar_size[1] + 400 + 2 * ed.border))
+        self.assertEqual(ed.window_size, (1400 + 2 * ed.border, ed.bar_size[1] + 400 + 2 * ed.border))
         ed.copied = True
         ed.close()
 

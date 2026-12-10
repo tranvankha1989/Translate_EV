@@ -12,7 +12,7 @@ Copy một lần vẫn là copy bình thường.
 - Chạy nền ở khay hệ thống, có Bảng điều khiển gọn (nút **Mở rộng** để hiện thêm tùy chọn).
 - **Dịch khi nhấn `Ctrl+C` hai lần** (mặc định), hoặc dịch mọi lần copy, hoặc **bấm phím tự chọn** (đổi ở ô *Dịch khi*). Chọn *Bấm phím tự chọn…* rồi bấm phím hoặc tổ hợp phím muốn dùng (F1–F24, hoặc chữ / số kèm Ctrl, Alt, Win; ví dụ `F6`, `Ctrl+Q`, `Alt+D`) và bấm **Lưu**. Sau đó chỉ cần bôi đen chữ rồi bấm phím đó: app tự copy và dịch, còn `Ctrl+C` lại là copy bình thường.
 - **Dịch vùng màn hình bằng cách giữ `Shift`** (đổi được phím và thời gian giữ): giữ phím Shift, kéo khung quanh đoạn chữ (như công cụ chụp màn hình của Windows), bản dịch hiện ngay dưới khung. Dùng được cho mọi tài liệu, kể cả PDF không cho copy, PDF scan, ảnh.
-- **Chụp màn hình và vẽ lên ảnh** (`Ctrl+Alt+D`, tự chọn phím khác được): kéo chọn vùng là ảnh đã vào clipboard (chỉ cần cắt ảnh thì dán luôn); muốn chỉ rõ thì vẽ khung chữ nhật, hình tròn, đường thẳng, mũi tên, viết chữ (chọn font, cỡ, đậm, nghiêng, gạch chân như Word), rồi nhấn `Ctrl+C` và dán thẳng vào Zalo, email. Không cần chụp rồi mở Paint.
+- **Chụp màn hình và vẽ lên ảnh** (`Ctrl+Alt+D`, tự chọn phím khác được): kéo chọn vùng là ảnh đã vào clipboard (chỉ cần cắt ảnh thì dán luôn); muốn chỉ rõ thì vẽ lên ảnh với thanh công cụ như Paint của Windows: chọn vùng, cắt, xoay, lật, đổi cỡ, bút chì, đổ màu, hút màu, kính lúp, 4 loại cọ (có bút dạ quang), 24 hình (mũi tên, sao, khung chú thích...) có viền liền / đứt và tô đặc / mờ, viết chữ (chọn font, cỡ, đậm, nghiêng, gạch chân như Word), rồi nhấn `Ctrl+C` và dán thẳng vào Zalo, email. Không cần chụp rồi mở Paint.
 - **Sửa chính tả, câu văn khi nhấn `Ctrl+X`** (cần API key Gemini): sửa lỗi chính tả, dấu tiếng Việt (kể cả gõ không dấu), ngữ pháp, dấu câu; viết lại câu vụng cho tự nhiên, không bay bổng; giữ nguyên ngôn ngữ, ý và giọng văn.
 - Chế độ **Tự động hai chiều**: tiếng Việt → tiếng Anh, tiếng Anh và ngôn ngữ khác → tiếng Việt.
 - Chế độ cố định **Sang tiếng Việt** / **Sang tiếng Anh**, và **Tắt** để copy bình thường.
@@ -63,10 +63,18 @@ Cài không hỏi (cho quản trị viên): `TranslateVietnam.exe --install-to "
 Dùng khi gửi ảnh màn hình cho khách hàng, đồng nghiệp: khoanh chỗ lỗi, chỉ mũi tên vào nút cần bấm.
 
 1. Nhấn `Ctrl+Alt+D` (hoặc chuột phải vào icon → *Chụp màn hình để vẽ*, hoặc nút **Chụp ngay** trong Bảng điều khiển): màn hình mờ đi, con trỏ thành dấu chữ thập trắng viền đen (nền tối hay sáng đều thấy rõ), kéo chuột chọn vùng cần chụp. `Esc` hoặc chuột phải để hủy. Thả chuột là **ảnh vừa cắt đã nằm trong clipboard**: chỉ cần cắt ảnh thì dán `Ctrl+V` luôn, không phải bấm gì thêm.
-2. Ảnh vừa cắt hiện trong một cửa sổ gọn, nằm đúng chỗ vừa chụp. Thanh công cụ là thanh tiêu đề của cửa sổ. Ảnh nhỏ hơn thanh công cụ thì nằm giữa, có viền mảnh, phần thừa xung quanh là kính mờ (thấy lờ mờ phía sau); ảnh lớn thì lấp kín cửa sổ, không có kính mờ. Màn hình phía sau không bị phủ mờ: các app khác vẫn dùng bình thường. Chọn công cụ: **khung chữ nhật**, **hình tròn / elip**, **đường thẳng**, **mũi tên**, **bút vẽ tự do**, **viết chữ**, **tẩy**; chọn màu (đỏ, vàng, xanh lá, xanh dương, đen, trắng) và độ đậm (mảnh, vừa, đậm), rồi kéo chuột trên ảnh.
+2. Ảnh vừa cắt hiện trong một cửa sổ gọn, nằm đúng chỗ vừa chụp. Thanh công cụ là thanh tiêu đề của cửa sổ. Ảnh nhỏ hơn thanh công cụ thì nằm giữa, có viền mảnh, phần thừa xung quanh là kính mờ (thấy lờ mờ phía sau); ảnh lớn thì lấp kín cửa sổ, không có kính mờ. Màn hình phía sau không bị phủ mờ: các app khác vẫn dùng bình thường. Thanh công cụ hai hàng, sắp như Paint của Windows:
+   - **Chọn vùng** ▾ (chữ nhật hoặc tự do): kéo vùng chọn để dời (chỗ cũ tô Màu 2), `Delete` để xóa, `Ctrl+A` chọn cả ảnh.
+   - **Ảnh**: **Cắt** (kéo khung vùng muốn giữ; đang có vùng chọn thì cắt theo vùng chọn), **Đổi cỡ** (theo % hoặc điểm ảnh, giữ tỉ lệ), **Xoay** ▾ (phải 90°, trái 90°, 180°), **Lật** ▾ (dọc, ngang). Đang có vùng chọn thì chỉ xoay / lật vùng đó.
+   - **Công cụ**: **bút chì**, **đổ màu** (tô vùng liền màu), **viết chữ**, **tẩy**, **hút màu** (lấy màu trên ảnh), **kính lúp** (bấm để phóng to, chuột phải để thu nhỏ; `Ctrl` + lăn chuột, `Ctrl+0` vừa khung; ảnh to hơn màn hình thì lăn chuột / kéo chuột giữa để xem phần khác), **di chuyển**.
+   - **Cọ** ▾: cọ tròn, bút dạ quang (trong suốt, tô sáng chữ), bút thư pháp, bình phun sơn.
+   - **Hình**: 14 hình hiện sẵn, ▾ mở đủ 24 hình: đường thẳng, mũi tên chỉ, đường cong (kéo đường thẳng rồi kéo thêm hai lần để uốn), chữ nhật, elip, chữ nhật bo góc, đa giác (bấm từng đỉnh, bấm đúp để khép), tam giác, tam giác vuông, thoi, ngũ giác, lục giác, 4 mũi tên khối, sao 4 / 5 / 6 cánh, khung chú thích chữ nhật / bầu dục / đám mây, trái tim, tia chớp.
+   - **Viền** ▾ (nét liền, nét đứt, không viền), **Tô** ▾ (không tô, tô đặc, tô mờ vẫn thấy ảnh phía sau; tô bằng Màu 2), **Cỡ nét** ▾ (1–16 px).
+   - **Màu 1** (nét, chữ) và **Màu 2** (tô): bấm ô màu rồi chọn trong bảng 12 màu, hoặc chuột phải vào bảng màu để đặt Màu 2; nút bảng pha màu để chọn màu bất kỳ, nút ⇄ đổi chỗ hai màu.
+   - **Hoàn tác** (`Ctrl+Z`), **Làm lại** (`Ctrl+Y`), **Sao chép**, **Lưu**, **Đóng**.
 3. Có vẽ thêm thì nhấn `Ctrl+C` (hoặc nút **Sao chép**): ảnh đã vẽ thay ảnh gốc trong clipboard, cửa sổ tự đóng. Dán bằng `Ctrl+V` vào Zalo, Messenger, Outlook, Gmail, Word, Excel...
 
-- Giữ `Shift` khi kéo: hình vuông, hình tròn đều, đường thẳng / mũi tên bám góc 45°.
+- Giữ `Shift` khi kéo: hình vuông, hình tròn đều (mọi hình kéo khung giữ đúng tỉ lệ), đường thẳng / mũi tên / cạnh đa giác bám góc 45°.
 - Kéo lố ra ngoài ảnh: nét vẽ dừng ở mép ảnh, không bị cắt cụt.
 - **Di chuyển cửa sổ**: giữ chuột ở chỗ trống trên thanh công cụ (thanh tiêu đề) rồi kéo, như cửa sổ thường; hoặc kéo phần kính mờ, giữ chuột phải trên ảnh rồi kéo (dùng được với mọi công cụ), hoặc chọn công cụ *Di chuyển* (`V`) rồi kéo bằng chuột trái.
 - **Viết chữ** (`T`): bấm vào ảnh rồi gõ ngay tại chỗ (gõ tiếng Việt bằng UniKey hay bộ gõ Windows đều được), `Enter` xuống dòng, `Esc` hoặc bấm ra chỗ khác là xong. Khi cầm công cụ chữ, thanh công cụ có thêm hàng định dạng như Word:
@@ -74,9 +82,10 @@ Dùng khi gửi ảnh màn hình cho khách hàng, đồng nghiệp: khoanh ch�
   - **Cỡ chữ**: *Tự động* (mặc định) chọn cỡ vừa đủ đọc theo kích thước khung hình; chữ dài quá thì tự thu nhỏ cho lọt trong ảnh, không bị cắt ở mép. Hoặc chọn cỡ cố định 10–72 pt như Word.
   - **In đậm** (`Ctrl+B`), **nghiêng** (`Ctrl+I`), **gạch chân** (`Ctrl+U`), **gạch ngang**, **nền sau chữ** (khung nền sáng / tối tự tương phản với màu chữ, dễ đọc trên ảnh nhiều chi tiết). Màu chữ chọn ở các ô màu.
   - Bấm vào chữ đã viết để sửa (thanh công cụ hiện đúng định dạng của chữ đó), kéo để dời chỗ; bấm đúp vào chữ khi đang cầm công cụ khác cũng sửa được. `Ctrl+V` dán chữ từ clipboard.
-- **Tẩy**: bấm vào nét vẽ nào (cạnh khung, đường tròn, đường thẳng, mũi tên, nét bút, chữ) thì xóa nét đó; giữ chuột kéo qua để xóa nhiều nét. Con trỏ thành bàn tay khi nằm trên một nét vẽ.
-- `Ctrl+Z`: hoàn tác hình vừa vẽ, lần tẩy hoặc lần sửa / dời chữ vừa rồi. `Esc`: thoát ngay (đang gõ chữ thì `Esc` lần đầu là xong chữ). Nút đóng ✕ thì hỏi lại nếu ảnh đã vẽ chưa được chép hoặc lưu.
-- Phím chọn nhanh: `R` khung, `O` tròn, `L` đường thẳng, `A` mũi tên, `P` bút, `T` chữ, `E` tẩy, `V` di chuyển; `1`–`6` đổi màu.
+- **Tẩy**: bấm vào nét vẽ nào (hình, nét cọ, chữ, vùng đổ màu) thì xóa nét đó; giữ chuột kéo qua để xóa nhiều nét. Con trỏ thành bàn tay khi nằm trên một nét vẽ.
+- Hình vẽ, chữ và vùng đổ màu nằm riêng nên tẩy, sửa được, kể cả sau khi Cắt. Xoay, lật, đổi cỡ và dời vùng chọn thì gộp hình vào ảnh trước (vẫn hoàn tác được).
+- `Ctrl+Z` / `Ctrl+Y`: hoàn tác / làm lại mọi thao tác (vẽ, tẩy, sửa chữ, cắt, xoay, đổi cỡ...); đường cong, đa giác đang vẽ dở thì `Ctrl+Z` bỏ nó. `Esc`: thoát ngay (đang gõ chữ thì `Esc` lần đầu là xong chữ). Nút đóng ✕ thì hỏi lại nếu ảnh đã vẽ chưa được chép hoặc lưu.
+- Phím chọn nhanh: `S` chọn vùng, `C` cắt, `R` chữ nhật, `O` elip, `L` đường thẳng, `A` mũi tên, `K` đường cong, `G` đa giác, `P` cọ, `H` bút dạ quang, `N` bút chì, `F` đổ màu, `I` hút màu, `Z` kính lúp, `T` chữ, `E` tẩy, `V` di chuyển; `1`–`9` chọn màu trong bảng.
 - **Lưu…** (`Ctrl+S`): lưu ảnh ra file PNG hoặc JPEG.
 - Ảnh được chép đúng kích thước gốc, nét vẽ mịn. Không tốn lượt Gemini, không gửi ảnh đi đâu.
 - Đổi phím chụp ở ô *Phím chụp* trong phần **Chụp màn hình và vẽ lên ảnh** của Bảng điều khiển: chọn phím có sẵn (`Ctrl+Alt+D`, `Ctrl+Alt+A`, `F7`), *Không dùng phím tắt*, hoặc *Phím tự chọn…* rồi bấm phím hoặc tổ hợp phím muốn dùng (F1–F24, hoặc chữ / số kèm Ctrl, Alt, Win; ví dụ `F6`, `Ctrl+Alt+S`, `Win+Shift+A`) và bấm **Lưu**, giống cách chọn phím dịch. Phím đang bị phần mềm khác chiếm thì app báo và giữ phím cũ.
@@ -104,7 +113,7 @@ Dùng khi gửi ảnh màn hình cho khách hàng, đồng nghiệp: khoanh ch�
 | `F9` | Chuyển sang chế độ Sang tiếng Anh và dịch luôn clipboard |
 | `F10` | Tắt dịch / bật lại chế độ trước đó |
 | Giữ `Shift` (đổi được) | Chọn vùng màn hình để dịch, bản dịch hiện ngay dưới vùng đó |
-| `Ctrl+Alt+D` | Chụp vùng màn hình rồi vẽ khung, tròn, mũi tên; `Ctrl+C` để chép ảnh |
+| `Ctrl+Alt+D` | Chụp vùng màn hình rồi vẽ lên ảnh như Paint; `Ctrl+C` để chép ảnh |
 
 Các phím tắt đổi được trong Bảng điều khiển → Mở rộng → Phím tắt (bấm vào ô rồi nhấn phím mới; Backspace để bỏ phím). Nếu phím bị phần mềm khác chiếm, ứng dụng sẽ báo để bạn đổi phím khác.
 
@@ -188,7 +197,8 @@ Translate Vietnam/
 │   ├── hotkeys.py          Phím tắt toàn cục
 │   ├── region.py           Lớp phủ mờ để kéo chọn vùng màn hình cần dịch
 │   ├── popup.py            Khung bản dịch ngay dưới vùng đã chọn
-│   ├── annotate.py         Cửa sổ vẽ lên ảnh chụp (khung, tròn, đường thẳng, mũi tên) và chép ảnh
+│   ├── annotate.py         Cửa sổ vẽ lên ảnh chụp kiểu Paint (chọn vùng, cắt, xoay, cọ, hình, chữ) và chép ảnh
+│   ├── shapes.py           Hình học các hình vẽ: sao, mũi tên khối, khung chú thích, đường cong, nét đứt
 │   ├── cursors.py          Con trỏ chữ thập trắng viền đen, thấy rõ trên lớp phủ mờ và mọi ảnh
 │   ├── selection.py        Tọa độ màn hình, vị trí khung, nối dòng chữ bị ngắt
 │   ├── ocr.py              Bộ đọc chữ của Windows (dự phòng khi Gemini hết lượt)

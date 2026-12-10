@@ -1,10 +1,16 @@
-"""Chụp màn hình và vẽ lên ảnh: khung chữ nhật, hình tròn, đường thẳng, mũi tên, bút vẽ tự do, viết chữ, tẩy.
+"""Chụp màn hình rồi vẽ lên ảnh như Paint của Windows.
 
-Kéo chọn vùng màn hình (như khi dịch vùng), ảnh nằm yên đúng chỗ vừa chụp, không viền; đưa chuột vào
-ảnh thì thanh công cụ nổi hiện lên (rê ra thì ẩn). Cục tẩy: bấm vào nét vẽ nào thì xóa nét đó. Viết chữ:
-bấm vào ảnh rồi gõ, chọn font, cỡ chữ (Tự động: vừa khung hình), đậm, nghiêng, gạch chân, nền. Vẽ xong
-nhấn Ctrl+C: ảnh đã vẽ vào clipboard, cửa sổ đóng, chỉ việc Ctrl+V vào Zalo, email, Word...
-Không cần chụp rồi mở Paint. Mọi hàm giao diện chạy trên luồng giao diện (tkinter).
+Ảnh vừa cắt hiện trong một cửa sổ gọn; thanh công cụ (kiểu Paint, hai hàng) là thanh tiêu đề:
+- Chọn vùng (chữ nhật / tự do): kéo vùng chọn để dời, Delete để xóa, Cắt để chỉ giữ vùng chọn, xoay / lật vùng chọn.
+- Ảnh: cắt, đổi cỡ, xoay, lật.
+- Công cụ: bút chì, đổ màu, viết chữ, tẩy (bấm nét nào xóa nét đó), hút màu, kính lúp, di chuyển cửa sổ.
+- Cọ: cọ tròn, bút dạ quang, bút thư pháp, bình phun sơn.
+- Hình: đường thẳng, mũi tên, đường cong, chữ nhật, elip, đa giác, sao, mũi tên khối, khung chú thích... với viền
+  (liền / đứt / không) và tô (đặc / mờ) bằng Màu 2.
+- Màu 1 (nét, chữ), Màu 2 (tô), bảng màu, chọn màu bất kỳ, cỡ nét; hoàn tác / làm lại.
+Vẽ xong nhấn Ctrl+C: ảnh đã vẽ vào clipboard, cửa sổ đóng, chỉ việc Ctrl+V vào Zalo, email, Word...
+Hình vẽ được giữ riêng (sửa, tẩy, hoàn tác được); việc đụng tới điểm ảnh (xoay, lật, đổi cỡ, dời vùng chọn) thì
+gộp hình vào ảnh trước. Mọi hàm giao diện chạy trên luồng giao diện (tkinter).
 """
 import copy
 import ctypes
@@ -12,6 +18,7 @@ import functools
 import io
 import math
 import os
+import random
 import time
 import tkinter as tk
 import tkinter.font as tkfont
@@ -19,45 +26,67 @@ from ctypes import wintypes
 from dataclasses import dataclass, field
 from tkinter import filedialog, messagebox
 
-from PIL import Image, ImageColor, ImageDraw, ImageFilter, ImageFont, ImageGrab, ImageTk
+from PIL import Image, ImageChops, ImageColor, ImageDraw, ImageFilter, ImageFont, ImageGrab, ImageTk
 
 from . import cursors, selection
+from . import shapes as geo
 
-# (mã, chú thích, phím chọn nhanh)
-TOOLS = (
-    ("rect", "Khung chữ nhật", "r"),
-    ("ellipse", "Hình tròn, elip", "o"),
-    ("line", "Đường thẳng", "l"),
-    ("arrow", "Mũi tên", "a"),
-    ("pen", "Bút vẽ tự do", "p"),
-    ("text", "Viết chữ: bấm vào ảnh rồi gõ; bấm vào chữ đã viết để sửa, kéo để dời", "t"),
-    ("eraser", "Tẩy: bấm vào nét vẽ để xóa nét đó", "e"),
-    ("move", "Di chuyển ảnh, hoặc kéo bằng chuột phải", "v"),
-)
-COLORS = ("#e53935", "#fbc02d", "#43a047", "#1e88e5", "#000000", "#ffffff")
-COLOR_NAMES = ("Đỏ", "Vàng", "Xanh lá", "Xanh dương", "Đen", "Trắng")
-WIDTHS = (("Mảnh", 2), ("Vừa", 4), ("Đậm", 7))  # điểm ảnh ở 100% (96 DPI)
-DEFAULT_TOOL, DEFAULT_COLOR, DEFAULT_WIDTH = "rect", COLORS[0], WIDTHS[1][1]
+# ---------------------------------------------------------------- công cụ, màu, cỡ nét
+
+TOOL_TIPS = {
+    "select": "Chọn vùng (S): kéo khung chọn; kéo vùng chọn để dời, Delete để xóa, Ctrl+A chọn cả ảnh",
+    "crop": "Cắt ảnh (C): kéo khung vùng muốn giữ; đang có vùng chọn thì cắt theo vùng chọn",
+    "resize": "Đổi cỡ ảnh",
+    "pencil": "Bút chì (N)",
+    "fill": "Đổ màu (F): bấm vào vùng cần tô bằng Màu 1",
+    "text": "Viết chữ (T): bấm vào ảnh rồi gõ; bấm vào chữ đã viết để sửa, kéo để dời",
+    "move": "Di chuyển ảnh (V), hoặc kéo bằng chuột phải",
+    "eraser": "Tẩy (E): bấm vào nét vẽ để xóa nét đó",
+    "picker": "Hút màu (I): bấm vào ảnh để lấy màu đó",
+    "zoom": "Kính lúp (Z): bấm để phóng to, chuột phải để thu nhỏ; Ctrl + lăn chuột, Ctrl+0: vừa khung",
+}
+BRUSHES = (("pen", "Cọ tròn"), ("marker", "Bút dạ quang"), ("calligraphy", "Bút thư pháp"),
+           ("airbrush", "Bình phun sơn"))
+BRUSH_NAMES = dict(BRUSHES)
+BRUSH_KINDS = frozenset(BRUSH_NAMES) | {"pencil"}
+DRAW_TOOLS = frozenset(geo.NAMES) | BRUSH_KINDS  # công cụ vẽ ra một hình (chọn màu / nét khi đang tẩy: quay về)
+SHORTCUTS = {"r": "rect", "o": "ellipse", "l": "line", "a": "arrow", "k": "curve", "g": "polygon", "p": "pen",
+             "h": "marker", "n": "pencil", "t": "text", "e": "eraser", "v": "move", "s": "select", "c": "crop",
+             "f": "fill", "i": "picker", "z": "zoom"}
+KEY_OF = {tool: key.upper() for key, tool in SHORTCUTS.items()}
+VISIBLE_SHAPES = 13  # số hình hiện sẵn trên thanh công cụ; ô thứ 14 là hình vừa chọn trong danh sách đầy đủ
+COLORS = ("#e53935", "#fbc02d", "#43a047", "#1e88e5", "#000000", "#ffffff",
+          "#fb8c00", "#8e24aa", "#ec407a", "#00acc1", "#9e9e9e", "#6d4c41")
+COLOR_NAMES = ("Đỏ", "Vàng", "Xanh lá", "Xanh dương", "Đen", "Trắng",
+               "Cam", "Tím", "Hồng", "Xanh ngọc", "Xám", "Nâu")
+SIZES = (1, 2, 4, 7, 11, 16)  # cỡ nét, điểm ảnh ở 100% (96 DPI)
+OUTLINES = (("solid", "Nét liền"), ("dash", "Nét đứt"), ("none", "Không viền"))
+FILLS = (("none", "Không tô"), ("solid", "Tô đặc bằng Màu 2"), ("soft", "Tô mờ bằng Màu 2 (vẫn thấy ảnh phía sau)"))
+DEFAULT_TOOL, DEFAULT_COLOR, DEFAULT_COLOR2, DEFAULT_WIDTH = "rect", COLORS[0], "#ffffff", 4
+SOFT_ALPHA = 90  # tô mờ
+MARKER_ALPHA = 0.42  # bút dạ quang trong suốt chừng này
+FILL_TOLERANCE = 40  # đổ màu: điểm ảnh lệch màu chỗ bấm tới chừng này vẫn được tô (ảnh chụp có khử răng cưa)
+ZOOMS = (0.125, 0.25, 1 / 3, 0.5, 2 / 3, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0)
+MAX_VIEW_PIXELS = 16_000_000  # kính lúp: ảnh hiển thị lớn tới chừng này điểm ảnh
+MAX_SIDE = 10_000  # đổi cỡ ảnh: cạnh lớn nhất
+HISTORY_LIMIT = 40
 MIN_DRAG = 3  # điểm ảnh: kéo ngắn hơn coi như bấm nhầm, không vẽ
-SHIFT_MASK = 0x0001
+SHIFT_MASK, CONTROL_MASK = 0x0001, 0x0004
 ERASE_RADIUS = 6  # điểm ảnh: tẩy bấm gần nét vẽ chừng này là trúng
-ERASER_CURSOR = "dotbox"
-MOVE_CURSOR = "fleur"
+ERASER_CURSOR, MOVE_CURSOR, TEXT_CURSOR = "dotbox", "fleur", "xterm"
 BORDER = "#ffffff"  # viền mảnh quanh ảnh đã cắt
 BACKDROP_TINT, BACKDROP_DIM = "#0b0f14", 0.4  # nền kính mờ: làm tối chừng này
-# Thanh công cụ (là thanh tiêu đề của cửa sổ vẽ), nền tối
+# Thanh công cụ (là thanh tiêu đề của cửa sổ vẽ), nền tối; đơn vị: điểm ảnh ở 100%
 STAGE_PAD = 16  # ảnh nhỏ: cách trên dưới chừng này, phần thừa là kính mờ
-BAR_H = 44  # mỗi hàng; công cụ chữ có thêm hàng định dạng thứ hai
+RIB = 78  # dải công cụ: hai hàng nút
+ROWS = ((6, 38), (40, 72))  # hàng trên, hàng dưới (đầu, cuối)
+SPLIT = 50  # nút lớn có mũi tên: phần trên là nút, phần dưới mở danh sách
+BAR_H = 44  # hàng định dạng chữ (hiện thêm khi dùng công cụ chữ)
 BAR_BG, BAR_EDGE, BAR_FG, FIELD_BG = "#202124", "#3c4043", "#e8eaed", "#2d2e31"
-HOVER_BG, SELECTED_BG, ACCENT_FG = "#3c4043", "#394a66", "#8ab4f8"
+HOVER_BG, SELECTED_BG, ACCENT_FG, DIM_FG = "#3c4043", "#394a66", "#8ab4f8", "#6f7378"
 COPY_BG, COPY_HOVER, CLOSE_HOVER, TIP_BG = "#1a73e8", "#1b66c9", "#c42b1c", "#3c4043"
 UI_FONT = "Segoe UI"
 COPY_TEXT = "Sao chép"
-# Biểu tượng của Windows (Segoe Fluent Icons / MDL2); máy không có font đó thì dùng ký tự thường.
-_ICON_FONTS = ("Segoe Fluent Icons", "Segoe MDL2 Assets")
-_FLUENT = {"pen": "", "eraser": "", "undo": "", "save": "", "close": "",
-           "copy": "", "chevron": ""}
-_PLAIN = {"pen": "✎", "eraser": "⌫", "undo": "↶", "save": "⤓", "close": "✕", "copy": "⧉", "chevron": "▾"}
 
 # Chữ viết lên ảnh: font có đủ 4 kiểu (thường, đậm, nghiêng, đậm nghiêng) và đủ dấu tiếng Việt
 FONT_DIR = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts")
@@ -75,27 +104,32 @@ TEXT_SIZES = (10, 12, 14, 16, 18, 20, 24, 28, 32, 40, 48, 60, 72)  # pt, như Wo
 TEXT_STYLE_KEYS = ("bold", "italic", "underline", "strike", "bg")
 DEFAULT_TEXT_STYLE = {"font": "Segoe UI", "auto": True, "pt": 18, "bold": True, "italic": False,
                       "underline": False, "strike": False, "bg": False}
-TEXT_CURSOR = "xterm"
 TEXT_HINT = "Enter: xuống dòng  ·  Esc: xong"
-ICON_FONT, GLYPHS = "Segoe UI Symbol", dict(_PLAIN)
 
-
-def _pick_icons(root):
-    global ICON_FONT, GLYPHS
-    families = set(tkfont.families(root))
-    font = next((f for f in _ICON_FONTS if f in families), None)
-    if font:
-        ICON_FONT, GLYPHS = font, dict(_FLUENT)
+# Biểu tượng của Windows (Segoe Fluent Icons trên Windows 11, Segoe MDL2 Assets trên Windows 10)
+_ICON_FILES = ("SegoeIcons.ttf", "segmdl2.ttf")
+GLYPH_FILE = next((os.path.join(FONT_DIR, f) for f in _ICON_FILES if os.path.exists(os.path.join(FONT_DIR, f))), None)
+GLYPHS = {"crop": "\ue7a8", "rotate": "\ue7ad", "resize": "\ue740", "pencil": "\ue70f", "eraser": "\ue75c",
+          "picker": "\uef3c", "zoom": "\ue71e", "undo": "\ue7a7", "redo": "\ue7a6", "save": "\ue74e",
+          "close": "\ue8bb", "copy": "\ue8c8", "chevron": "\ue70d", "palette": "\ue790", "swap": "\ue8ab"}
+PLAIN = {"crop": "⌗", "rotate": "↻", "resize": "⤢", "pencil": "✎", "eraser": "⌫", "picker": "⊙", "zoom": "⊕",
+         "undo": "↶", "redo": "↷", "save": "⤓", "close": "✕", "copy": "⧉", "chevron": "▾", "palette": "◐",
+         "swap": "⇄"}
 
 
 @dataclass
 class Shape:
-    kind: str  # một trong TOOLS
-    color: str
-    width: float  # điểm ảnh của ảnh chụp
-    points: list = field(default_factory=list)  # tọa độ trên ảnh chụp; hình thường có 2 điểm, bút có nhiều
+    kind: str  # hình trong shapes.GALLERY, cọ (pen, marker...), "pencil", "text" hoặc "fill"
+    color: str  # màu nét / chữ (Màu 1)
+    width: float  # bề dày nét, điểm ảnh của ảnh chụp
+    points: list = field(default_factory=list)  # tọa độ trên ảnh chụp; hình kéo khung có 2 điểm, cọ có nhiều
     text: str = ""  # chữ: nội dung (\n là xuống dòng); points[0] là góc trên trái
-    style: dict = field(default_factory=dict)  # chữ: font, auto, pt, bold, italic, underline, strike, bg, u
+    style: dict = field(default_factory=dict)  # chữ: font, auto, pt, bold...; đa giác: closed; phun sơn: seed
+    fill: str = ""  # màu tô ("": không tô)
+    fill_alpha: int = 255  # nhỏ hơn 255: tô mờ
+    dash: bool = False  # viền nét đứt
+    outline: bool = True  # có viền
+    patch: object = field(default=None, compare=False, repr=False)  # đổ màu: ảnh RGBA đặt tại points[0]
 
 
 # ---------------------------------------------------------------- chữ (không cần giao diện)
@@ -237,13 +271,13 @@ def caret_index(text, row, col):
 # ---------------------------------------------------------------- hình học (không cần giao diện)
 
 def constrain(kind, start, end):
-    """Giữ Shift: khung / elip thành hình vuông / tròn đều, đường thẳng / mũi tên bám góc 45°."""
+    """Giữ Shift: hình kéo khung thành hình vuông / tròn đều, đường thẳng / mũi tên / cạnh đa giác bám góc 45°."""
     (x0, y0), (x1, y1) = start, end
     dx, dy = x1 - x0, y1 - y0
-    if kind in ("rect", "ellipse"):
+    if kind in geo.BOX_KINDS:
         side = max(abs(dx), abs(dy))
         return x0 + math.copysign(side, dx or 1), y0 + math.copysign(side, dy or 1)
-    if kind in ("line", "arrow"):
+    if kind in ("line", "arrow", "curve", "polygon"):
         length = math.hypot(dx, dy)
         angle = round(math.atan2(dy, dx) / (math.pi / 4)) * (math.pi / 4)
         return x0 + length * math.cos(angle), y0 + length * math.sin(angle)
@@ -269,49 +303,60 @@ def arrow_geometry(start, end, width):
 
 def is_tiny(shape):
     """Hình gần như không có kích thước (bấm chuột không kéo): bỏ, không vẽ."""
+    if shape.kind == "fill":
+        return False
     xs = [p[0] for p in shape.points]
     ys = [p[1] for p in shape.points]
     return max(xs) - min(xs) < MIN_DRAG and max(ys) - min(ys) < MIN_DRAG
 
 
 def _box(points):
-    (x0, y0), (x1, y1) = points[0], points[-1]
-    return min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)
+    return geo.norm_box(points[0], points[-1])
 
 
-def _draw(draw, shape, k):
-    """Vẽ một hình lên ImageDraw, phóng k lần (vẽ to rồi thu nhỏ cho nét mịn, không răng cưa)."""
-    w = max(1, round(shape.width * k))
-    points = [(x * k, y * k) for x, y in shape.points]
-    color = shape.color
+def spray_radius(width):
+    return width * 2.5 + 3
 
-    def dot(point):
-        r = w / 2
-        draw.ellipse((point[0] - r, point[1] - r, point[0] + r, point[1] + r), fill=color)
 
-    if shape.kind in ("rect", "ellipse"):
-        left, top, right, bottom = _box(points)
-        half = w / 2  # nét nằm giữa đường biên, giống lúc xem trên màn hình
-        box = (left - half, top - half, right + half, bottom + half)
-        if shape.kind == "rect":
-            draw.rectangle(box, outline=color, width=w)
-        else:
-            draw.ellipse(box, outline=color, width=w)
-    elif shape.kind == "line":
-        draw.line(points[:1] + points[-1:], fill=color, width=w)
-        dot(points[0])
-        dot(points[-1])
-    elif shape.kind == "arrow":
-        shaft_end, head = arrow_geometry(points[0], points[-1], w)
-        draw.line([points[0], shaft_end], fill=color, width=w)
-        dot(points[0])
-        draw.polygon(head, fill=color)
-    elif shape.kind == "pen":
-        if len(points) > 1:
-            draw.line(points, fill=color, width=w, joint="curve")
-        dot(points[0])
-        dot(points[-1])
+def spray_dots(shape, index):
+    """Các hạt sơn quanh điểm thứ index của nét phun sơn: (danh sách tâm, bán kính hạt). Luôn ra cùng kết quả
+    cho cùng một nét (xem trước trên màn hình và ảnh chép ra giống nhau)."""
+    x, y = shape.points[index]
+    r = spray_radius(shape.width)
+    rng = random.Random(shape.style.get("seed", 0) * 1_000_003 + index)
+    count = max(5, min(36, int(r * 1.1)))
+    dots = []
+    for _ in range(count):
+        angle, dist = rng.random() * 2 * math.pi, r * math.sqrt(rng.random())
+        dots.append((x + dist * math.cos(angle), y + dist * math.sin(angle)))
+    return dots, max(0.6, shape.width * 0.16)
 
+
+def shape_paths(shape):
+    """Các đường của hình (trên ảnh chụp): [(điểm, khép kín)]."""
+    kind, pts = shape.kind, shape.points
+    if not pts:
+        return []
+    if kind in geo.BOX_KINDS:
+        return geo.box_paths(kind, _box(pts))
+    if kind == "curve":
+        return [(geo.curve_points(pts), False)]
+    if kind in ("line", "arrow"):
+        return [([pts[0], pts[-1]], False)]
+    if kind == "polygon":
+        return [(list(pts), bool(shape.style.get("closed")))]
+    return [(list(pts), False)]
+
+
+def shifted(shape, dx, dy):
+    """Bản sao của hình dời đi (dx, dy) (cắt ảnh: hình vẽ vẫn sửa được)."""
+    moved = copy.copy(shape)
+    moved.points = [(x + dx, y + dy) for x, y in shape.points]
+    moved.style = dict(shape.style)
+    return moved
+
+
+# ---------------------------------------------------------------- vẽ ra ảnh (không cần giao diện)
 
 def supersample(size):
     """Hệ số vẽ phóng to: ảnh càng lớn càng phóng ít để không tốn bộ nhớ."""
@@ -319,36 +364,241 @@ def supersample(size):
     return next((k for k in (4, 3, 2) if pixels * k * k <= 24_000_000), 1)
 
 
-def render(image, shapes):
-    """Ảnh chụp + các hình đã vẽ -> ảnh RGB mới, nét vẽ mịn."""
-    base = image.convert("RGBA")
-    if not shapes:
-        return base.convert("RGB")
-    k = supersample(base.size)
-    layer = draw = None
+def _dash_pattern(w):
+    return max(4.0, 3.0 * w), max(3.0, 2.0 * w)
 
-    def flush():  # nét vẽ gom lại từ trước tới giờ: thu nhỏ rồi dán lên ảnh
-        nonlocal base, layer, draw
-        if layer is not None:
-            if k > 1:
-                layer = layer.resize(base.size, Image.Resampling.LANCZOS)
-            base = Image.alpha_composite(base, layer)
-            layer = draw = None
 
-    for shape in shapes:
-        if shape.kind == "text":  # chữ dán đúng thứ tự: nét vẽ sau chữ vẫn đè lên chữ
-            if not shape.text:
-                continue
-            flush()
-            lay = text_layout(shape, base.size)
-            base.alpha_composite(text_sprite(shape, lay), (max(0, round(lay.x)), max(0, round(lay.y))))
-            continue
-        if layer is None:
-            layer = Image.new("RGBA", (base.width * k, base.height * k), (0, 0, 0, 0))
+def _pad(shape):
+    """Khoảng chừa quanh các điểm của hình để nét dày, đầu mũi tên, hạt sơn không bị cắt."""
+    w = shape.width
+    if shape.kind == "airbrush":
+        return spray_radius(w) + w + 2
+    if shape.kind == "arrow":
+        return w * 2.2 + 8
+    return w * 0.75 + 2
+
+
+def _with_alpha(layer, factor):
+    layer.putalpha(layer.getchannel("A").point(lambda v: round(v * factor)))
+    return layer
+
+
+def _paint(size, shape, paths, tf, f):
+    """Vẽ một hình lên lớp trong suốt cỡ size. tf: tọa độ ảnh -> lớp; f: hệ số phóng của nét."""
+    color, kind = shape.color, shape.kind
+    w = max(1, round(shape.width * f))
+    layer = Image.new("RGBA", size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(layer)
+
+    def dot(p, r=None):
+        r = w / 2 if r is None else r
+        draw.ellipse((p[0] - r, p[1] - r, p[0] + r, p[1] + r), fill=color)
+
+    if kind == "airbrush":
+        for i in range(len(shape.points)):
+            dots, r = spray_dots(shape, i)
+            for p in dots:
+                dot(tf(p), max(0.5, r * f))
+        return layer
+    if kind == "calligraphy":  # ngòi dẹt nghiêng 45°: nét dày mỏng theo hướng kéo
+        pts = [tf(p) for p in shape.points]
+        pts = pts * 2 if len(pts) == 1 else pts
+        nx, ny = w * 0.5 * 0.7071, -w * 0.5 * 0.7071
+        thin = max(1, round(w / 5))
+        for a, b in zip(pts, pts[1:]):
+            draw.polygon([(a[0] + nx, a[1] + ny), (b[0] + nx, b[1] + ny), (b[0] - nx, b[1] - ny),
+                          (a[0] - nx, a[1] - ny)], fill=color)
+            draw.line([(a[0] + nx, a[1] + ny), (a[0] - nx, a[1] - ny)], fill=color, width=thin)
+        return layer
+    closed_kind = kind in geo.FILLABLE
+    if shape.fill and closed_kind:
+        target = layer if shape.fill_alpha >= 255 else Image.new("RGBA", size, (0, 0, 0, 0))
+        fill_draw = ImageDraw.Draw(target)
+        if kind in ("rect", "ellipse"):
+            left, top = tf(_box(shape.points)[:2])
+            right, bottom = tf(_box(shape.points)[2:])
+            (fill_draw.rectangle if kind == "rect" else fill_draw.ellipse)((left, top, right, bottom), fill=shape.fill)
+        else:
+            for pts, closed in paths:
+                if closed and len(pts) > 2:
+                    fill_draw.polygon([tf(p) for p in pts], fill=shape.fill)
+        if target is not layer:
+            layer = _with_alpha(target, shape.fill_alpha / 255)
             draw = ImageDraw.Draw(layer)
-        _draw(draw, shape, k)
-    flush()
+        if not shape.outline:
+            return layer
+    if kind in ("rect", "ellipse") and not shape.dash:
+        left, top = tf(_box(shape.points)[:2])
+        right, bottom = tf(_box(shape.points)[2:])
+        half = w / 2  # nét nằm giữa đường biên, giống lúc xem trên màn hình
+        box = (left - half, top - half, right + half, bottom + half)
+        (draw.rectangle if kind == "rect" else draw.ellipse)(box, outline=color, width=w)
+        return layer
+    if kind == "arrow":
+        a, b = tf(shape.points[0]), tf(shape.points[-1])
+        shaft_end, head = arrow_geometry(a, b, w)
+        for seg in (geo.dashes([a, shaft_end], False, *_dash_pattern(w)) if shape.dash else [[a, shaft_end]]):
+            if len(seg) > 1:
+                draw.line(seg, fill=color, width=w)
+        dot(a)
+        draw.polygon(head, fill=color)
+        return layer
+    for pts, closed in paths:
+        P = [tf(p) for p in pts]
+        if shape.dash:
+            for seg in geo.dashes(P, closed, *_dash_pattern(w)):
+                if len(seg) > 1:
+                    draw.line(seg, fill=color, width=w, joint="curve")
+            continue
+        if len(P) == 1 or (len(P) == 2 and P[0] == P[1]):
+            dot(P[0])
+            continue
+        draw.line(P + (P[:2] if closed else []), fill=color, width=w, joint="curve")
+        if not closed:
+            dot(P[0])
+            dot(P[-1])
+    if kind == "marker":
+        layer = _with_alpha(layer, MARKER_ALPHA)
+    return layer
+
+
+def shape_sprite(shape, size, scale=1.0):
+    """Một hình -> (ảnh RGBA vừa khít hình, x, y) trên ảnh hiển thị (ảnh chụp cỡ size phóng scale lần).
+    None: hình nằm ngoài ảnh. Nét vẽ phóng to rồi thu nhỏ cho mịn, không răng cưa (trừ bút chì)."""
+    width, height = max(1, round(size[0] * scale)), max(1, round(size[1] * scale))
+    if shape.kind == "text":
+        lay = text_layout(shape, size)
+        sprite = text_sprite(shape, lay)
+        if scale != 1:
+            sprite = sprite.resize((max(1, round(sprite.width * scale)), max(1, round(sprite.height * scale))),
+                                   Image.Resampling.LANCZOS if scale < 1 else Image.Resampling.BICUBIC)
+        return sprite, max(0, round(lay.x * scale)), max(0, round(lay.y * scale))
+    if shape.kind == "fill":
+        patch = shape.patch
+        if patch is None:
+            return None
+        if scale != 1:
+            patch = patch.resize((max(1, round(patch.width * scale)), max(1, round(patch.height * scale))),
+                                 Image.Resampling.NEAREST if scale > 1 else Image.Resampling.BILINEAR)
+        x, y = round(shape.points[0][0] * scale), round(shape.points[0][1] * scale)
+        crop = (max(0, -x), max(0, -y), min(patch.width, width - x), min(patch.height, height - y))
+        if crop[2] <= crop[0] or crop[3] <= crop[1]:
+            return None
+        if crop != (0, 0, patch.width, patch.height):
+            patch = patch.crop(crop)
+        return patch, x + crop[0], y + crop[1]
+    paths = shape_paths(shape)
+    points = [p for path, _ in paths for p in path]
+    if not points:
+        return None
+    pad = _pad(shape)
+    left, top, right, bottom = geo.bounds(points)
+    ox, oy = max(0, math.floor((left - pad) * scale)), max(0, math.floor((top - pad) * scale))
+    ex, ey = min(width, math.ceil((right + pad) * scale)), min(height, math.ceil((bottom + pad) * scale))
+    if ex <= ox or ey <= oy:
+        return None
+    bw, bh = ex - ox, ey - oy
+    k = 1 if shape.kind == "pencil" else supersample((bw, bh))
+    layer = _paint((bw * k, bh * k), shape, paths, lambda p: ((p[0] * scale - ox) * k, (p[1] * scale - oy) * k),
+                   scale * k)
+    if k > 1:
+        layer = layer.resize((bw, bh), Image.Resampling.LANCZOS)
+    return layer, ox, oy
+
+
+def render(image, shapes):
+    """Ảnh chụp + các hình đã vẽ (theo thứ tự) -> ảnh RGB mới, nét vẽ mịn."""
+    base = image.convert("RGBA")
+    for shape in shapes:
+        if shape.kind == "text" and not shape.text:
+            continue
+        got = shape_sprite(shape, base.size)
+        if got:
+            sprite, x, y = got
+            base.alpha_composite(sprite, (x, y))
     return base.convert("RGB")
+
+
+# ---------------------------------------------------------------- đổ màu (tô vùng liền màu)
+
+gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+
+
+class _BitmapInfoHeader(ctypes.Structure):
+    _fields_ = [("biSize", wintypes.DWORD), ("biWidth", wintypes.LONG), ("biHeight", wintypes.LONG),
+                ("biPlanes", wintypes.WORD), ("biBitCount", wintypes.WORD), ("biCompression", wintypes.DWORD),
+                ("biSizeImage", wintypes.DWORD), ("biXPelsPerMeter", wintypes.LONG),
+                ("biYPelsPerMeter", wintypes.LONG), ("biClrUsed", wintypes.DWORD), ("biClrImportant", wintypes.DWORD)]
+
+
+gdi32.CreateCompatibleDC.argtypes = [wintypes.HDC]
+gdi32.CreateCompatibleDC.restype = wintypes.HDC
+gdi32.CreateDIBSection.argtypes = [wintypes.HDC, ctypes.c_void_p, wintypes.UINT, ctypes.POINTER(ctypes.c_void_p),
+                                   wintypes.HANDLE, wintypes.DWORD]
+gdi32.CreateDIBSection.restype = wintypes.HBITMAP
+gdi32.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
+gdi32.SelectObject.restype = wintypes.HGDIOBJ
+gdi32.CreateSolidBrush.argtypes = [wintypes.COLORREF]
+gdi32.CreateSolidBrush.restype = wintypes.HBRUSH
+gdi32.ExtFloodFill.argtypes = [wintypes.HDC, ctypes.c_int, ctypes.c_int, wintypes.COLORREF, wintypes.UINT]
+gdi32.ExtFloodFill.restype = wintypes.BOOL
+gdi32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
+gdi32.DeleteDC.argtypes = [wintypes.HDC]
+
+
+def _gdi_flood(allowed, xy):
+    """Vùng liền với xy trong mặt nạ allowed (255: được tô), tô bằng ExtFloodFill của Windows (nhanh với ảnh lớn).
+    Trả về mặt nạ L, hoặc None nếu không làm được."""
+    width, height = allowed.size
+    header = _BitmapInfoHeader(ctypes.sizeof(_BitmapInfoHeader), width, -height, 1, 32, 0, 0, 0, 0, 0, 0)
+    bits = ctypes.c_void_p()
+    dc = gdi32.CreateCompatibleDC(None)
+    if not dc:
+        return None
+    bitmap = brush = old_bitmap = old_brush = None
+    try:
+        bitmap = gdi32.CreateDIBSection(dc, ctypes.byref(header), 0, ctypes.byref(bits), None, 0)
+        if not bitmap or not bits.value:
+            return None
+        data = Image.merge("RGBA", (allowed,) * 4).tobytes()  # trắng / đen: thứ tự BGRA cũng vậy
+        ctypes.memmove(bits.value, data, len(data))
+        old_bitmap = gdi32.SelectObject(dc, bitmap)
+        brush = gdi32.CreateSolidBrush(0x0000FF)  # đỏ
+        old_brush = gdi32.SelectObject(dc, brush)
+        if not gdi32.ExtFloodFill(dc, xy[0], xy[1], 0xFFFFFF, 1):  # FLOODFILLSURFACE: tô vùng trắng liền nhau
+            return None
+        gdi32.GdiFlush()
+        filled = Image.frombytes("RGBA", (width, height), ctypes.string_at(bits.value, width * height * 4))
+        blue, _, red, _ = filled.split()  # bộ nhớ là BGRA: kênh 0 là xanh dương, kênh 2 là đỏ
+        return ImageChops.subtract(red, blue)  # đỏ thuần: đã tô; trắng / đen: không
+    finally:
+        if old_brush:
+            gdi32.SelectObject(dc, old_brush)
+        if old_bitmap:
+            gdi32.SelectObject(dc, old_bitmap)
+        if brush:
+            gdi32.DeleteObject(brush)
+        if bitmap:
+            gdi32.DeleteObject(bitmap)
+        gdi32.DeleteDC(dc)
+
+
+def flood_region(image, xy, tolerance=FILL_TOLERANCE):
+    """Mặt nạ (L, 255: tô) của vùng liền màu quanh xy, nở thêm một điểm ảnh để phủ cả viền răng cưa."""
+    rgb = image.convert("RGB")
+    target = rgb.getpixel(xy)
+    r, g, b = ImageChops.difference(rgb, Image.new("RGB", rgb.size, target)).split()
+    allowed = ImageChops.lighter(ImageChops.lighter(r, g), b).point(lambda v: 255 if v <= tolerance else 0)
+    region = None
+    try:
+        region = _gdi_flood(allowed, xy)
+    except (OSError, ValueError):
+        region = None
+    if region is None:  # dự phòng (chậm hơn)
+        region = allowed.copy()
+        ImageDraw.floodfill(region, xy, 128)
+        region = region.point(lambda v: 255 if v == 128 else 0)
+    return region.filter(ImageFilter.MaxFilter(3))
 
 
 # ---------------------------------------------------------------- clipboard
@@ -419,6 +669,113 @@ def copy_image(image, hwnd=None, attempts=10):
         user32.CloseClipboard()
 
 
+# ---------------------------------------------------------------- biểu tượng (vẽ bằng PIL cho mịn)
+
+def _icon_shape(kind, color, w, h):
+    """Hình mẫu nhỏ để làm biểu tượng (thư viện hình, các loại cọ)."""
+    m = max(1.5, min(w, h) * 0.12)
+    lw = max(1.0, min(w, h) / 12)
+    square = kind in ("star4", "star5", "star6", "heart", "pentagon", "hexagon", "diamond", "lightning",
+                      "callout_cloud", "callout_oval", "callout_rect", "ellipse", "triangle", "rtriangle")
+    if kind in BRUSH_KINDS:
+        n = 28
+        points = [(m + (w - 2 * m) * i / n, h / 2 - (h / 2 - m - lw) * 0.75 * math.sin(2 * math.pi * i / n))
+                  for i in range(n + 1)]
+        width = {"marker": lw * 3.2, "calligraphy": lw * 2.6, "airbrush": lw * 0.7, "pencil": lw}.get(kind, lw * 1.4)
+        if kind == "airbrush":
+            points = points[2::6]
+        return Shape(kind, color, width, points, style={"seed": 7})
+    if kind == "line":
+        return Shape(kind, color, lw, [(m, h - m), (w - m, m)])
+    if kind == "curve":
+        return Shape(kind, color, lw, [(m, h - m), (w - m, m), (w * 0.98, h * 1.05), (w * 0.02, -h * 0.05)])
+    if kind == "polygon":
+        return Shape(kind, color, lw, [(m, h * .42), (w * .45, m), (w - m, h * .32), (w * .78, h - m), (w * .28, h - m)],
+                     style={"closed": True})
+    inset = 0 if square else (h - 2 * m) * 0.14
+    return Shape(kind, color, lw, [(m, m + inset), (w - m, h - m - inset)])
+
+
+@functools.lru_cache(maxsize=512)
+def icon_image(name, color, w, h=None):
+    """Biểu tượng w x h (RGBA, nền trong suốt): công cụ, hình, cọ, kiểu viền / tô, cỡ nét."""
+    h = h or w
+    if name in geo.NAMES and name != "arrow" or name in BRUSH_KINDS and name != "pencil":
+        canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        shape = _icon_shape(name, color, w, h)
+        got = shape_sprite(shape, (w, h))
+        if got:
+            canvas.alpha_composite(got[0], (got[1], got[2]))
+        return canvas
+    k = 4
+    S, T = w * k, h * k
+    img = Image.new("RGBA", (S, T), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    lw = max(1, round(min(S, T) / 12))
+
+    def P(*pts):
+        return [(x * S, y * T) for x, y in pts]
+
+    rgb = ImageColor.getrgb(color)[:3]
+    if name.startswith("size:"):
+        thick = max(1.0, float(name[5:]) * k)
+        d.rounded_rectangle((S * 0.08, T / 2 - thick / 2, S * 0.92, T / 2 + thick / 2), radius=thick / 2, fill=color)
+    elif name == "size":
+        for y, t in ((0.24, 0.5), (0.5, 1.1), (0.78, 2.0)):
+            d.rounded_rectangle((S * .14, T * y - lw * t / 2, S * .86, T * y + lw * t / 2), radius=lw * t / 2,
+                                fill=color)
+    elif name in GLYPHS and GLYPH_FILE:
+        font = ImageFont.truetype(GLYPH_FILE, round(min(S, T) * 0.8))
+        d.text((S / 2, T / 2), GLYPHS[name], font=font, fill=color, anchor="mm")
+    elif name == "arrow":
+        a, b = (S * .16, T * .84), (S * .84, T * .16)
+        d.line([a, (S * .74, T * .26)], fill=color, width=lw)
+        d.polygon(P((.88, .12), (.48, .26), (.74, .52)), fill=color)
+    elif name == "select":
+        for seg in geo.dashes(P((.1, .18), (.9, .18), (.9, .82), (.1, .82)), True, S * .13, S * .08):
+            d.line(seg, fill=color, width=lw)
+    elif name == "text":
+        font = ImageFont.truetype(os.path.join(FONT_DIR, "seguisb.ttf") if os.path.exists(
+            os.path.join(FONT_DIR, "seguisb.ttf")) else os.path.join(FONT_DIR, "arial.ttf"), round(T * 0.82))
+        d.text((S / 2, T * 0.52), "A", font=font, fill=color, anchor="mm")
+    elif name == "fill":  # xô sơn nghiêng và giọt sơn
+        d.polygon(P((.12, .5), (.46, .16), (.8, .5), (.46, .84)), outline=color, width=lw)
+        d.polygon(P((.12, .5), (.8, .5), (.46, .84)), fill=color)
+        d.line(P((.46, .16), (.3, .04)), fill=color, width=lw)
+        d.ellipse((S * .8, T * .56, S * .96, T * .84), fill=color)
+    elif name == "flip":
+        d.polygon(P((.06, .84), (.42, .84), (.42, .2)), fill=color)
+        d.polygon(P((.58, .2), (.58, .84), (.94, .84)), outline=color, width=lw)
+        for seg in geo.dashes(P((.5, .06), (.5, .96)), False, T * .1, T * .07):
+            d.line(seg, fill=color, width=max(1, lw // 2))
+    elif name == "move":
+        arm, head = 0.42, 0.16
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            tip = (0.5 + dx * arm, 0.5 + dy * arm)
+            d.line(P((0.5, 0.5), tip), fill=color, width=lw)
+            left = (tip[0] - dx * head - dy * head * 0.7, tip[1] - dy * head - dx * head * 0.7)
+            right = (tip[0] - dx * head + dy * head * 0.7, tip[1] - dy * head + dx * head * 0.7)
+            d.polygon(P(tip, left, right), fill=color)
+    elif name.startswith("outline:") or name.startswith("fill:"):
+        box = (S * .16, T * .16, S * .84, T * .84)
+        style = name.split(":")[1]
+        if name.startswith("fill:") and style != "none":
+            d.rectangle(box, fill=rgb + ((255,) if style == "solid" else (110,)))
+        if style == "dash":
+            for seg in geo.dashes(P((.16, .16), (.84, .16), (.84, .84), (.16, .84)), True, S * .14, S * .09):
+                d.line(seg, fill=color, width=lw)
+        elif style == "none":
+            d.rectangle(box, outline=rgb + (110,), width=max(1, lw // 2))
+            d.line(P((.1, .9), (.9, .1)), fill=color, width=lw)
+        else:
+            d.rectangle(box, outline=color, width=lw)
+    else:  # máy không có font biểu tượng
+        font = ImageFont.truetype(os.path.join(FONT_DIR, "seguisym.ttf"), round(T * 0.7)) if os.path.exists(
+            os.path.join(FONT_DIR, "seguisym.ttf")) else ImageFont.load_default(round(T * 0.7))
+        d.text((S / 2, T / 2), PLAIN.get(name, "?"), font=font, fill=color, anchor="mm")
+    return img.resize((w, h), Image.Resampling.LANCZOS)
+
+
 # ---------------------------------------------------------------- cửa sổ vẽ
 
 def frosted(screen):
@@ -462,6 +819,7 @@ def keep_visible(x, y, size, screen, visible=60):
     y = min(max(y, sy - height + visible), sy + sh - visible)
     return x, y
 
+
 def fit_scale(size, area):
     """Ảnh lớn hơn màn hình thì thu nhỏ khi hiển thị (ảnh chép ra vẫn đủ cỡ gốc)."""
     (width, height), (avail_w, avail_h) = size, area
@@ -484,24 +842,35 @@ def _round_corners(win):
         pass
 
 
+def _blend(color, other, t):
+    a, b = ImageColor.getrgb(color)[:3], ImageColor.getrgb(other)[:3]
+    return "#%02x%02x%02x" % tuple(round(x + (y - x) * t) for x, y in zip(a, b))
+
+
 class Editor:
-    """Một ảnh chụp đang vẽ, trong một cửa sổ gọn như cửa sổ thường: thanh công cụ ở trên cùng là thanh tiêu
-    đề (giữ chuột ở chỗ trống trên thanh rồi kéo để dời cửa sổ), ảnh nằm bên dưới. Ảnh nhỏ hơn thanh công cụ:
-    phần thừa xung quanh là kính mờ (thấy lờ mờ phía sau), ảnh có viền mảnh; ảnh lớn thì lấp kín, không có
-    kính mờ. Không phủ mờ cả màn hình: các app khác vẫn dùng bình thường. Ảnh nằm đúng chỗ vừa chụp nếu đủ chỗ.
+    """Một ảnh chụp đang vẽ, trong một cửa sổ gọn như cửa sổ thường: thanh công cụ kiểu Paint ở trên cùng là
+    thanh tiêu đề (giữ chuột ở chỗ trống trên thanh rồi kéo để dời cửa sổ), ảnh nằm bên dưới. Ảnh nhỏ hơn thanh
+    công cụ: phần thừa xung quanh là kính mờ, ảnh có viền mảnh; ảnh lớn thì lấp kín. Phóng to bằng kính lúp quá
+    màn hình thì lăn chuột / kéo chuột giữa để xem phần khác. Ảnh nằm đúng chỗ vừa chụp nếu đủ chỗ.
 
     screen: (ảnh toàn màn hình, (x, y) góc trên trái) làm kính mờ; None: tự chụp màn hình."""
 
     def __init__(self, root, image, box, window_icon=None, on_copied=None, screen=None):
-        _pick_icons(root)
-        self.root, self.image, self.box = root, image.convert("RGB"), box
+        self.root, self.box = root, box
+        self.image = self.original = image.convert("RGB")
         self.on_copied = on_copied  # hàm(x, y): vừa chép ảnh, (x, y) là giữa ảnh (để hiện thông báo)
         self.u = max(1.0, root.winfo_fpixels("1i") / 96)  # điểm ảnh cho mỗi đơn vị giao diện ở 100%
-        self.tool, self.color, self.width_base = DEFAULT_TOOL, DEFAULT_COLOR, DEFAULT_WIDTH
+        self.tool, self.color, self.color2, self.width_base = DEFAULT_TOOL, DEFAULT_COLOR, DEFAULT_COLOR2, DEFAULT_WIDTH
+        self.slot = 1  # bảng màu đang đặt Màu 1 hay Màu 2
+        self.outline, self.fill = "solid", "none"
+        self.brush, self.select_mode, self.extra_shape = "pen", "rect", "star5"
+        self.last_draw_tool = DEFAULT_TOOL  # chọn màu / nét khi đang tẩy, di chuyển: quay về công cụ vẽ này
         self.entries = []  # [hình, các id trên canvas] theo thứ tự vẽ
-        self.history = []  # ("add", entry), ("erase", vị trí, entry), ("edit", entry, chữ cũ): để hoàn tác
-        self.current, self.current_items = None, []
-        self.erasing = False
+        self.history, self.redo_stack = [], []  # các trạng thái (ảnh, các hình) để hoàn tác / làm lại
+        self.current, self.current_items, self.bend = None, [], 0  # hình đang vẽ; đường cong: lần uốn
+        self._bend_from = None
+        self._down = False  # đang giữ chuột trái trên ảnh
+        self.erasing, self._erase_marked = False, False
         self.copied = True  # chưa vẽ gì: đóng không cần hỏi
         self.closed = False
         self.hover = None
@@ -509,43 +878,46 @@ class Editor:
         self._tip = None
         self._move_from = None
         self._bar_pressed = None
+        self.sel = None  # vùng chọn: box, mask, path (chọn tự do), float (điểm ảnh đã nhấc lên)
+        self._sel_drag = self._sel_new = None
+        self._crop_from = self._crop_to = None
         self.border = max(1, round(self.u))
         # chữ
         self.fonts = available_fonts() or list(TEXT_FONTS)
         self.text_style = dict(DEFAULT_TEXT_STYLE)
         if self.text_style["font"] not in self.fonts:
             self.text_style["font"] = self.fonts[0]
-        self.last_draw_tool = DEFAULT_TOOL  # chọn màu / nét khi đang tẩy, chữ: quay về công cụ vẽ này
         self.editing = None  # entry chữ đang gõ
-        self.edit_before = None  # bản sao chữ trước khi sửa (None: chữ mới)
+        self.edit_before = None  # hình chữ trước khi sửa (None: chữ mới)
         self.caret = 0
         self._caret_on = True
         self._edit_items = []
         self._text_drag = None  # [x, y bắt đầu, góc chữ lúc bắt đầu, đã kéo chưa]
         self._text_lay = None  # bố cục chữ đang gõ (để hiện cỡ Tự động trên thanh công cụ)
-        self._photos = {}  # id ảnh chữ trên canvas -> PhotoImage (giữ để không bị dọn)
+        self._photos = {}  # id ảnh trên canvas -> PhotoImage (giữ để không bị dọn)
+        self._sprites = {}  # id ảnh trên canvas -> (ảnh PIL, x, y): bấm tẩy trúng nét hay không
+        self._icons = {}
+        self._menu = None
+        self._menu_images = []
         self._menu_open = False
 
         self.bar_font = tkfont.Font(root=root, family=UI_FONT, size=9, weight="bold")
         self.field_font = tkfont.Font(root=root, family=UI_FONT, size=9)
-        self.stage_size = (0, 0)
+        self.stage_size, self.view_size = (0, 0), (1, 1)
         self.layout = self._layout()
         self.bar_size = self._bar_dims(self.layout)
         left, top, right, bottom = box
         self.work = selection.work_area((left + right) // 2, (top + bottom) // 2)
         wl, wt, wr, wb = self.work
         b = self.border
-        # ảnh lớn hơn màn hình thì thu nhỏ khi hiển thị, chừa chỗ cho thanh công cụ hai hàng
-        room = (wr - wl - 2 * b - 16, wb - wt - round(2 * BAR_H * self.u) - 2 * b - 16)
-        self.scale = fit_scale(self.image.size, room)
-        shown = self.image
-        if self.scale < 1:
-            shown = self.image.resize((max(1, round(self.image.width * self.scale)),
-                                       max(1, round(self.image.height * self.scale))), Image.Resampling.LANCZOS)
+        # ảnh lớn hơn màn hình thì thu nhỏ khi hiển thị, chừa chỗ cho thanh công cụ và hàng định dạng chữ
+        self.room = (max(200, wr - wl - 2 * b - 16), max(150, wb - wt - round((RIB + BAR_H) * self.u) - 2 * b - 16))
+        self.fit = self.scale = fit_scale(self.image.size, self.room)
         self._grab_screen(screen)
-        self._build_window(shown)
+        self._build_window()
         if self.scale < 1:
-            self.move_to(wl + (wr - wl - shown.width) // 2, wt + (wb - wt - shown.height) // 2, fit=True)
+            vw, vh = self.view_size
+            self.move_to(wl + (wr - wl - vw) // 2, wt + (wb - wt - vh) // 2, fit=True)
         else:
             self.move_to(left, top, fit=True)  # ảnh nằm đúng chỗ vừa chụp (nếu đủ chỗ)
 
@@ -564,56 +936,82 @@ class Editor:
         self.frosted_screen = frosted(shot)
         self.glass_photo = None
 
-    def _build_window(self, shown):
-        u, b = self.u, self.border
+    def _build_window(self):
+        b = self.border
         win = tk.Toplevel(self.root)
         win.withdraw()
         win.overrideredirect(True)
         win.attributes("-topmost", True)
         win.configure(bg=BAR_EDGE)  # viền mảnh quanh cửa sổ
         self.win = win
-        stage_w, stage_h, ix, iy, glass = stage_layout(shown.size, self.bar_size[0], round(STAGE_PAD * u))
-        self.stage_size, self.image_at, self.glass = (stage_w, stage_h), (ix, iy), glass
-        self.bar_size = self._bar_dims(self.layout)
         # thanh tiêu đề = thanh công cụ
-        self.bar = tk.Canvas(win, width=self.bar_size[0], height=self.bar_size[1], bg=BAR_BG, highlightthickness=0,
-                             bd=0)
+        self.bar = tk.Canvas(win, width=10, height=10, bg=BAR_BG, highlightthickness=0, bd=0)
         self.bar.pack(padx=b, pady=(b, 0))
         self.bar.bind("<Motion>", self._bar_motion)
         self.bar.bind("<Leave>", lambda e: self._set_hover(None))
         self.bar.bind("<ButtonPress-1>", self._bar_press)
         self.bar.bind("<B1-Motion>", self._bar_drag)
         self.bar.bind("<ButtonRelease-1>", self._bar_release)
+        self.bar.bind("<ButtonRelease-3>", self._bar_right)
         # vùng ảnh: nền kính mờ (ảnh nhỏ) + ảnh ở giữa
-        self.stage = tk.Canvas(win, width=stage_w, height=stage_h, bg=BAR_BG, highlightthickness=0, bd=0)
+        self.stage = tk.Canvas(win, width=10, height=10, bg=BAR_BG, highlightthickness=0, bd=0)
         self.stage.pack(padx=b, pady=(0, b))
         self.glass_item = self.stage.create_image(0, 0, anchor="nw")
         for button in ("1", "3"):  # kéo phần kính mờ: dời cửa sổ
             self.stage.bind(f"<ButtonPress-{button}>", self._move_start)
             self.stage.bind(f"<B{button}-Motion>", self._move_drag)
             self.stage.bind(f"<ButtonRelease-{button}>", self._move_end)
-        frame_b = b if glass else 0  # viền mảnh quanh ảnh khi có kính mờ: biết rõ ảnh đã cắt
-        frame = tk.Frame(self.stage, bg=BORDER, bd=0, highlightthickness=0)
-        self.photo = ImageTk.PhotoImage(shown, master=win)
-        self.canvas = tk.Canvas(frame, width=shown.width, height=shown.height, highlightthickness=0, bd=0)
+        self.frame = tk.Frame(self.stage, bg=BORDER, bd=0, highlightthickness=0)
+        self.canvas = tk.Canvas(self.frame, width=10, height=10, highlightthickness=0, bd=0, bg=BAR_BG,
+                                xscrollincrement=1, yscrollincrement=1)
         self.draw_cursor = cursors.crosshair(self.u)  # chữ thập trắng viền đen: thấy rõ trên mọi ảnh
         try:
             self.canvas.configure(cursor=self.draw_cursor)
         except tk.TclError:
             self.draw_cursor = cursors.FALLBACK
             self.canvas.configure(cursor=self.draw_cursor)
-        self.canvas.pack(padx=frame_b, pady=frame_b)
-        self.stage.create_window(ix - frame_b, iy - frame_b, window=frame, anchor="nw")
-        self.canvas.create_image(0, 0, image=self.photo, anchor="nw")
-        self.canvas.bind("<ButtonPress-1>", self._press)
-        self.canvas.bind("<Double-Button-1>", self._double)
-        self.canvas.bind("<B1-Motion>", self._drag)
-        self.canvas.bind("<ButtonRelease-1>", self._release)
-        self.canvas.bind("<Motion>", self._motion)
-        self.canvas.bind("<ButtonPress-3>", self._move_start)  # chuột phải: kéo ảnh đi chỗ khác
-        self.canvas.bind("<B3-Motion>", self._move_drag)
-        self.canvas.bind("<ButtonRelease-3>", self._move_end)
+        self.canvas.pack()
+        self.frame_item = self.stage.create_window(0, 0, window=self.frame, anchor="nw")
+        self.base_item = self.canvas.create_image(0, 0, anchor="nw")
+        c = self.canvas
+        c.bind("<ButtonPress-1>", self._press)
+        c.bind("<Double-Button-1>", self._double)
+        c.bind("<B1-Motion>", self._drag)
+        c.bind("<ButtonRelease-1>", self._release)
+        c.bind("<Motion>", self._motion)
+        c.bind("<ButtonPress-3>", self._right_press)  # chuột phải: kéo ảnh đi chỗ khác (kính lúp: thu nhỏ)
+        c.bind("<B3-Motion>", self._move_drag)
+        c.bind("<ButtonRelease-3>", self._move_end)
+        c.bind("<ButtonPress-2>", lambda e: c.scan_mark(e.x, e.y))  # chuột giữa: kéo xem phần ảnh khác
+        c.bind("<B2-Motion>", lambda e: c.scan_dragto(e.x, e.y, gain=1))
+        win.bind("<MouseWheel>", self._wheel)
         self._bind_keys(win)
+        self._update_base()
+        self._relayout()
+
+    @property
+    def display_size(self):
+        width, height = self.image.size
+        return max(1, round(width * self.scale)), max(1, round(height * self.scale))
+
+    def _relayout(self):
+        """Đặt cỡ vùng ảnh (khung nhìn), thanh công cụ và kính mờ theo ảnh và mức phóng hiện tại."""
+        dw, dh = self.display_size
+        vw, vh = min(dw, self.room[0]), min(dh, self.room[1])
+        self.view_size = (vw, vh)
+        self.canvas.configure(width=vw, height=vh, scrollregion=(0, 0, dw, dh))
+        self.layout = self._layout()
+        items_w = round(max(item["x1"] for item in self.layout) + 6 * self.u)
+        stage_w, stage_h, ix, iy, glass = stage_layout((vw, vh), items_w, round(STAGE_PAD * self.u))
+        self.stage_size, self.image_at, self.glass = (stage_w, stage_h), (ix, iy), glass
+        self.bar_size = self._bar_dims(self.layout)
+        self.bar.configure(width=self.bar_size[0], height=self.bar_size[1])
+        self.stage.configure(width=stage_w, height=stage_h)
+        frame_b = self.border if glass else 0  # viền mảnh quanh ảnh khi có kính mờ: biết rõ ảnh đã cắt
+        self.canvas.pack_configure(padx=frame_b, pady=frame_b)
+        self.stage.coords(self.frame_item, ix - frame_b, iy - frame_b)
+        if not glass:
+            self.stage.itemconfigure(self.glass_item, image="")
         self._draw_bar()
 
     @property
@@ -635,7 +1033,7 @@ class Editor:
         self.win_pos = (x, y)
         self.bar_pos = (x + b, y + b)
         sx, sy = x + b, y + b + self.bar_size[1]  # góc trên trái vùng ảnh
-        width, height = self.canvas.winfo_reqwidth(), self.canvas.winfo_reqheight()
+        width, height = self.view_size
         self.rect = (sx + ix, sy + iy, sx + ix + width, sy + iy + height)
         self.win.geometry(f"{size[0]}x{size[1]}+{x}+{y}")
         self._update_glass(sx, sy)
@@ -650,19 +1048,25 @@ class Editor:
         self.glass_photo = ImageTk.PhotoImage(piece, master=self.win)
         self.stage.itemconfigure(self.glass_item, image=self.glass_photo)
 
+    def _update_base(self):
+        """Ảnh nền trên canvas theo mức phóng (phóng to từ 2 lần: thấy rõ từng điểm ảnh như Paint)."""
+        shown = self.image
+        if abs(self.scale - 1) > 1e-6:
+            shown = shown.resize(self.display_size, Image.Resampling.NEAREST if self.scale >= 2
+                                 else Image.Resampling.LANCZOS)
+        self.photo = ImageTk.PhotoImage(shown, master=self.win)
+        self.canvas.itemconfigure(self.base_item, image=self.photo)
+
     def _bind_keys(self, win):
-        for sequence, handler in (("<Control-c>", self.copy), ("<Control-C>", self.copy),
-                                  ("<Control-z>", self.undo), ("<Control-Z>", self.undo),
-                                  ("<Control-s>", self.save), ("<Control-S>", self.save),
-                                  ("<Control-v>", self._paste_text), ("<Control-V>", self._paste_text),
-                                  ("<Control-b>", lambda: self._toggle_style("bold")),
-                                  ("<Control-B>", lambda: self._toggle_style("bold")),
-                                  ("<Control-i>", lambda: self._toggle_style("italic")),
-                                  ("<Control-I>", lambda: self._toggle_style("italic")),
-                                  ("<Control-u>", lambda: self._toggle_style("underline")),
-                                  ("<Control-U>", lambda: self._toggle_style("underline")),
-                                  ("<Control-Return>", self._finish_text),
-                                  ("<Escape>", self._escape)):
+        pairs = (("c", self.copy), ("z", self.undo), ("y", self.redo), ("s", self.save), ("v", self._paste_text),
+                 ("a", self.select_all), ("b", lambda: self._toggle_style("bold")),
+                 ("i", lambda: self._toggle_style("italic")), ("u", lambda: self._toggle_style("underline")))
+        for letter, handler in pairs:
+            for key in (letter, letter.upper()):
+                win.bind(f"<Control-{key}>", lambda e, h=handler: h())
+        for sequence, handler in (("<Control-Return>", self._finish_text), ("<Escape>", self._escape),
+                                  ("<Control-plus>", self.zoom_in), ("<Control-equal>", self.zoom_in),
+                                  ("<Control-minus>", self.zoom_out), ("<Control-0>", self.zoom_fit)):
             win.bind(sequence, lambda e, h=handler: h())
         win.bind("<Key>", self._on_key)
 
@@ -672,10 +1076,11 @@ class Editor:
         return self.tool == "text" or self.editing is not None
 
     def _bar_dims(self, layout):
-        """Cỡ thanh công cụ: rộng ít nhất bằng các nút (và bằng vùng ảnh), cao một hoặc hai hàng."""
-        rows = 2 if any(item["y0"] > 0 for item in layout) else 1
-        width = max(round(max(item["x1"] for item in layout) + 6 * self.u), self.stage_size[0])
-        return width, round(rows * BAR_H * self.u)
+        """Cỡ thanh công cụ: rộng ít nhất bằng các nút (và bằng vùng ảnh), cao một dải (thêm hàng chữ nếu cần)."""
+        u = self.u
+        extra = BAR_H if any(item["y0"] >= RIB * u - 1 for item in layout) else 0
+        width = max(round(max(item["x1"] for item in layout) + 6 * u), self.stage_size[0])
+        return width, round((RIB + extra) * u)
 
     def _update_bar(self):
         """Dựng lại thanh công cụ (thêm / bớt hàng định dạng chữ), đổi cỡ và đặt lại chỗ nếu cần."""
@@ -692,76 +1097,188 @@ class Editor:
             self._hide_tip()
         self._draw_bar()
 
+    def _shape_tip(self, kind):
+        key = KEY_OF.get(kind)
+        return f"{geo.NAMES[kind]} ({key})" if key else geo.NAMES[kind]
+
     def _layout(self):
         """Vị trí các nút trên thanh công cụ: danh sách {key, x0, x1, y0, y1, tip, action}."""
-        u, items, x, y0 = self.u, [], 6 * self.u, 0
+        u, items = self.u, []
+        x = 6 * u
 
-        def add(key, size, tip, action):
-            nonlocal x
-            items.append({"key": key, "x0": x, "x1": x + size * u, "y0": y0, "y1": y0 + BAR_H * u,
+        def add(key, x0, w, y0, y1, tip, action):
+            items.append({"key": key, "x0": x0, "x1": x0 + w * u, "y0": y0 * u, "y1": y1 * u,
                           "tip": tip, "action": action})
-            x += (size + 2) * u
+
+        def column(cells, w):
+            nonlocal x
+            for (y0, y1), cell in zip(ROWS, cells):
+                if cell:
+                    add(cell[0], x, w, y0, y1, cell[1], cell[2])
+            x += (w + 2) * u
+
+        def big(cell, w, below=None):
+            """Nút lớn cao hai hàng; below: phần dưới là nút mở danh sách."""
+            nonlocal x
+            key, tip, action = cell
+            if below:
+                add(key, x, w, ROWS[0][0], SPLIT, tip, action)
+                add(below[0], x, w, SPLIT, ROWS[1][1], below[1], below[2])
+            else:
+                add(key, x, w, ROWS[0][0], ROWS[1][1], tip, action)
+            x += (w + 2) * u
 
         def separator():
             nonlocal x
-            items.append({"key": ("sep",), "x0": x + 3 * u, "x1": x + 4 * u, "y0": y0, "y1": y0 + BAR_H * u,
-                          "tip": "", "action": None})
+            items.append({"key": ("sep",), "x0": x + 3 * u, "x1": x + 4 * u, "y0": ROWS[0][0] * u,
+                          "y1": ROWS[1][1] * u, "tip": "", "action": None})
             x += 9 * u
 
-        for kind, tip, letter in TOOLS:
-            add(("tool", kind), 32, f"{tip} ({letter.upper()})", lambda k=kind: self.set_tool(k))
+        def tool(kind, tip=None):
+            return ("tool", kind), tip or TOOL_TIPS[kind], lambda: self.set_tool(kind)
+
+        def menu(which, tip):
+            return ("menu", which), tip, lambda: self._popup(("menu", which))
+
+        big(tool("select"), 44, menu("select", "Kiểu chọn, chọn cả ảnh, xóa vùng chọn"))
         separator()
-        for index, (color, name) in enumerate(zip(COLORS, COLOR_NAMES)):
-            add(("color", color), 24, f"Màu {name.lower()} ({index + 1})", lambda c=color: self.set_color(c))
+        column([(("crop",), TOOL_TIPS["crop"], self.crop), (("resize",), TOOL_TIPS["resize"], self.resize_dialog)], 32)
+        column([menu("rotate", "Xoay ảnh (hoặc vùng chọn)"), menu("flip", "Lật ảnh (hoặc vùng chọn)")], 44)
         separator()
-        for name, base in WIDTHS:
-            add(("width", base), 30, f"Nét {name.lower()}", lambda b=base: self.set_width(b))
+        for cells in ((tool("pencil"), tool("eraser")), (tool("fill"), tool("picker")),
+                      (tool("text"), tool("zoom")), (tool("move"), None)):
+            column(cells, 32)
         separator()
-        add(("undo",), 32, "Hoàn tác (Ctrl+Z)", self.undo)
+        brush_key = KEY_OF.get(self.brush)
+        big(tool(self.brush, BRUSH_NAMES[self.brush] + (f" ({brush_key})" if brush_key else "")), 48,
+            menu("brush", "Chọn loại cọ"))
         separator()
-        text_w = self.bar_font.measure(COPY_TEXT) / u
-        add(("copy",), text_w + 42, "Chép ảnh rồi dán (Ctrl+V) vào Zalo, email… (Ctrl+C)", self.copy)
-        add(("save",), 32, "Lưu ảnh ra file (Ctrl+S)", self.save)
-        add(("close",), 32, "Đóng (Esc)", self.close)
+        shown = [kind for kind, _ in geo.GALLERY[:VISIBLE_SHAPES]] + [self.extra_shape]
+        half = (len(shown) + 1) // 2
+        for i in range(half):
+            column([tool(shown[i], self._shape_tip(shown[i])),
+                    tool(shown[i + half], self._shape_tip(shown[i + half])) if i + half < len(shown) else None], 26)
+        big(menu("shapes", "Tất cả các hình"), 14)
+        separator()
+        column([menu("outline", "Viền hình: nét liền, nét đứt, không viền"),
+                menu("fill", "Tô hình: không tô, tô đặc, tô mờ (bằng Màu 2)")], 52)
+        big(menu("size", "Cỡ nét"), 40)
+        separator()
+        column([(("slot", 1), "Màu 1: màu nét vẽ và chữ (bấm rồi chọn màu trong bảng)", lambda: self.set_slot(1)),
+                (("slot", 2), "Màu 2: màu tô hình (chuột phải vào bảng màu cũng chọn Màu 2)",
+                 lambda: self.set_slot(2))], 30)
+        half = len(COLORS) // 2
+        for i in range(half):
+            column([(("color", c), f"{n} ({i + 1 + row * half})" if i + row * half < 9 else n,
+                     lambda c=c: self.pick_palette(c))
+                    for row, (c, n) in enumerate(((COLORS[i], COLOR_NAMES[i]),
+                                                   (COLORS[i + half], COLOR_NAMES[i + half])))], 22)
+        column([(("editcolor",), "Chọn màu bất kỳ", self.edit_color),
+                (("swap",), "Đổi chỗ Màu 1 và Màu 2", self.swap_colors)], 30)
+        separator()
+        column([(("undo",), "Hoàn tác (Ctrl+Z)", self.undo), (("redo",), "Làm lại (Ctrl+Y)", self.redo)], 32)
+        separator()
+        copy_w = self.bar_font.measure(COPY_TEXT) / u + 42
+        add(("copy",), x, copy_w, *ROWS[0], "Chép ảnh rồi dán (Ctrl+V) vào Zalo, email… (Ctrl+C)", self.copy)
+        half_w = (copy_w - 2) / 2
+        add(("save",), x, half_w, *ROWS[1], "Lưu ảnh ra file (Ctrl+S)", self.save)
+        add(("close",), x + (half_w + 2) * u, half_w, *ROWS[1], "Đóng (Esc)", self.close)
+        x += (copy_w + 2) * u
         if self.text_row:
-            x, y0 = 6 * u, BAR_H * u
-            add(("font",), 150, "Phông chữ", lambda: self._popup("font"))
-            add(("size",), 104, "Cỡ chữ (Tự động: vừa đủ đọc trong khung hình)", lambda: self._popup("size"))
-            separator()
+            x, y0 = 6 * u, RIB
+
+            def text_item(key, w, tip, action):
+                nonlocal x
+                add(key, x, w, y0, y0 + BAR_H, tip, action)
+                x += (w + 2) * u
+
+            text_item(("font",), 150, "Phông chữ", lambda: self._popup(("font",)))
+            text_item(("size",), 104, "Cỡ chữ (Tự động: vừa đủ đọc trong khung hình)", lambda: self._popup(("size",)))
+            x += 7 * u
             for name, tip in (("bold", "In đậm (Ctrl+B)"), ("italic", "In nghiêng (Ctrl+I)"),
                               ("underline", "Gạch chân (Ctrl+U)"), ("strike", "Gạch ngang chữ"),
                               ("bg", "Nền sau chữ: dễ đọc trên ảnh nhiều chi tiết")):
-                add(("style", name), 32, tip, lambda n=name: self._toggle_style(n))
-            separator()
-            items.append({"key": ("hint",), "x0": x, "x1": x + self.field_font.measure(TEXT_HINT), "y0": y0,
-                          "y1": y0 + BAR_H * u, "tip": "", "action": None})
+                text_item(("style", name), 32, tip, lambda n=name: self._toggle_style(n))
+            x += 7 * u
+            items.append({"key": ("hint",), "x0": x, "x1": x + self.field_font.measure(TEXT_HINT), "y0": y0 * u,
+                          "y1": (y0 + BAR_H) * u, "tip": "", "action": None})
         return items
 
     # ---------- vẽ thanh công cụ ----------
+    def _photo_icon(self, name, color, w, h=None):
+        key = (name, color, w, h)
+        photo = self._icons.get(key)
+        if photo is None:
+            photo = self._icons[key] = ImageTk.PhotoImage(icon_image(name, color, w, h), master=self.win)
+        return photo
+
+    def _put_icon(self, name, color, px, cx, cy):
+        self.bar.create_image(round(cx), round(cy), image=self._photo_icon(name, color, max(8, round(px * self.u))))
+
+    def _cell_bg(self, item, selected, hover, fill=None):
+        u = self.u
+        if selected or hover or fill:
+            _round_rect(self.bar, item["x0"], item["y0"], item["x1"], item["y1"], 5 * u,
+                        fill=fill or (SELECTED_BG if selected else HOVER_BG))
+
     def _draw_bar(self):
         c, u = self.bar, self.u
         c.delete("all")
-        if self.bar_size[1] > BAR_H * u * 1.5:  # đường chia giữa hai hàng
-            c.create_line(6 * u, BAR_H * u, self.bar_size[0] - 6 * u, BAR_H * u, fill=BAR_EDGE)
+        if self.bar_size[1] > RIB * u * 1.2:  # đường chia dải công cụ và hàng định dạng chữ
+            c.create_line(6 * u, RIB * u, self.bar_size[0] - 6 * u, RIB * u, fill=BAR_EDGE)
         for item in self.layout:
-            key, x0, x1 = item["key"], item["x0"], item["x1"]
-            top, bottom = item["y0"] + 4 * u, item["y1"] - 4 * u
-            cx, cy = (x0 + x1) / 2, (item["y0"] + item["y1"]) / 2
+            key, x0, x1, y0, y1 = item["key"], item["x0"], item["x1"], item["y0"], item["y1"]
+            cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
             hover = key == self.hover
             kind = key[0]
-            if kind in ("font", "size"):
-                _round_rect(c, x0, top + 2 * u, x1, bottom - 2 * u, 5 * u, fill=HOVER_BG if hover else FIELD_BG,
-                            outline=BAR_EDGE)
+            if kind == "sep":
+                c.create_line(cx, y0 + 6 * u, cx, y1 - 6 * u, fill=BAR_EDGE, width=max(1, round(u)))
+            elif kind == "tool":
+                selected = key[1] == self.tool
+                self._cell_bg(item, selected, hover)
+                fg = ACCENT_FG if selected else BAR_FG
+                tall = y1 - y0 > 40 * u
+                px = 28 if tall else (18 if key[1] in geo.NAMES else 20)
+                if key[1] in BRUSH_NAMES and tall:
+                    self.bar.create_image(round(cx), round(cy), image=self._photo_icon(
+                        key[1], fg, round(36 * u), round(26 * u)))
+                else:
+                    self._put_icon(key[1], fg, px, cx, cy)
+            elif kind == "menu":
+                self._draw_menu_button(item, key[1], hover)
+            elif kind == "slot":
+                color = self.color if key[1] == 1 else self.color2
+                active = key[1] == self.slot
+                self._cell_bg(item, active, hover)
+                r = 9 * u
+                _round_rect(c, cx - r, cy - r, cx + r, cy + r, 4 * u, fill=color, outline="#80868b")
+                c.create_text(cx + r - 1 * u, cy + r - 1 * u, text=str(key[1]), font=(UI_FONT, 7, "bold"),
+                              fill=BAR_BG if sum(ImageColor.getrgb(color)[:3]) > 380 else "#ffffff", anchor="se")
+            elif kind == "color":
+                r = 7 * u
+                current = self.color if self.slot == 1 else self.color2
+                ring = ACCENT_FG if key[1] == current else (HOVER_BG if hover else None)
+                if ring:
+                    c.create_oval(cx - r - 3 * u, cy - r - 3 * u, cx + r + 3 * u, cy + r + 3 * u,
+                                  outline=ring, width=max(1, round(2 * u)))
+                c.create_oval(cx - r, cy - r, cx + r, cy + r, fill=key[1], outline="#80868b")
+            elif kind == "copy":
+                _round_rect(c, x0, y0 + 2 * u, x1, y1 - 2 * u, 6 * u, fill=COPY_HOVER if hover else COPY_BG)
+                self._put_icon("copy", "#ffffff", 14, x0 + 15 * u, cy)
+                c.create_text(x0 + 27 * u, cy, text=COPY_TEXT, font=self.bar_font, fill="#ffffff", anchor="w")
+            elif kind in ("font", "size"):
+                top, bottom = y0 + 8 * u, y1 - 8 * u
+                _round_rect(c, x0, top, x1, bottom, 5 * u, fill=HOVER_BG if hover else FIELD_BG, outline=BAR_EDGE)
                 if kind == "font":
                     label, font = self.text_style["font"], (self.text_style["font"], 10)
                 else:
                     label, font = self._size_label(), self.field_font
                 c.create_text(x0 + 9 * u, cy, text=label, font=font, fill=BAR_FG, anchor="w")
-                c.create_text(x1 - 11 * u, cy, text=GLYPHS["chevron"], font=(ICON_FONT, 8), fill=BAR_FG)
+                self._put_icon("chevron", BAR_FG, 10, x1 - 11 * u, cy)
             elif kind == "style":
                 selected = bool(self.text_style.get(key[1]))
-                if selected or hover:
-                    _round_rect(c, x0, top, x1, bottom, 6 * u, fill=SELECTED_BG if selected else HOVER_BG)
+                sub = dict(item, y0=y0 + 6 * u, y1=y1 - 6 * u)
+                self._cell_bg(sub, selected, hover)
                 color = ACCENT_FG if selected else BAR_FG
                 if key[1] == "bg":
                     _round_rect(c, cx - 8 * u, cy - 7 * u, cx + 8 * u, cy + 7 * u, 3 * u, fill=color)
@@ -772,57 +1289,35 @@ class Editor:
                     c.create_text(cx, cy, text=letter, font=(UI_FONT, 12, style), fill=color)
             elif kind == "hint":
                 c.create_text(x0, cy, text=TEXT_HINT, font=self.field_font, fill="#9aa0a6", anchor="w")
-            elif kind == "sep":
-                c.create_line(cx, top + 4 * u, cx, bottom - 4 * u, fill=BAR_EDGE, width=max(1, round(u)))
-            elif kind == "tool":
-                selected = key[1] == self.tool
-                if selected or hover:
-                    _round_rect(c, x0, top, x1, bottom, 6 * u, fill=SELECTED_BG if selected else HOVER_BG)
-                self._icon(key[1], cx, cy, ACCENT_FG if selected else BAR_FG)
-            elif kind == "color":
-                r = 7 * u
-                if key[1] == self.color:
-                    c.create_oval(cx - r - 3.5 * u, cy - r - 3.5 * u, cx + r + 3.5 * u, cy + r + 3.5 * u,
-                                  outline=ACCENT_FG, width=max(1, round(2 * u)))
-                elif hover:
-                    c.create_oval(cx - r - 3.5 * u, cy - r - 3.5 * u, cx + r + 3.5 * u, cy + r + 3.5 * u,
-                                  outline=HOVER_BG, width=max(1, round(2 * u)))
-                c.create_oval(cx - r, cy - r, cx + r, cy + r, fill=key[1], outline="#80868b")
-            elif kind == "width":
-                selected = key[1] == self.width_base
-                if selected or hover:
-                    _round_rect(c, x0, top, x1, bottom, 6 * u, fill=SELECTED_BG if selected else HOVER_BG)
-                c.create_line(cx - 8 * u, cy, cx + 8 * u, cy, width=max(1, round(key[1] * u)), capstyle="round",
-                              fill=ACCENT_FG if selected else BAR_FG)
-            elif kind == "copy":
-                _round_rect(c, x0, top + u, x1, bottom - u, 6 * u, fill=COPY_HOVER if hover else COPY_BG)
-                c.create_text(x0 + 15 * u, cy, text=GLYPHS["copy"], font=(ICON_FONT, 10), fill="#ffffff")
-                c.create_text(x0 + 27 * u, cy, text=COPY_TEXT, font=self.bar_font, fill="#ffffff", anchor="w")
-            else:
-                if hover:
-                    _round_rect(c, x0, top, x1, bottom, 6 * u, fill=CLOSE_HOVER if kind == "close" else HOVER_BG)
-                self._icon(kind, cx, cy, "#ffffff" if hover and kind == "close" else BAR_FG)
+            else:  # crop, resize, editcolor, swap, undo, redo, save, close
+                enabled = not (kind == "undo" and not self.history or kind == "redo" and not self.redo_stack)
+                self._cell_bg(item, False, hover and enabled,
+                              CLOSE_HOVER if hover and kind == "close" else None)
+                name = {"editcolor": "palette"}.get(kind, kind)
+                color = "#ffffff" if hover and kind == "close" else (BAR_FG if enabled else DIM_FG)
+                self._put_icon(name, color, 18, cx, cy)
 
-    def _icon(self, kind, cx, cy, color):
+    def _draw_menu_button(self, item, which, hover):
+        """Nút mở danh sách: biểu tượng (nếu có) và mũi tên nhỏ."""
         c, u = self.bar, self.u
-        s, w = 7 * u, max(1, round(1.7 * u))
-        if kind == "rect":
-            c.create_rectangle(cx - s, cy - s * 0.72, cx + s, cy + s * 0.72, outline=color, width=w)
-        elif kind == "ellipse":
-            c.create_oval(cx - s * 0.95, cy - s * 0.95, cx + s * 0.95, cy + s * 0.95, outline=color, width=w)
-        elif kind == "line":
-            c.create_line(cx - s, cy + s * 0.8, cx + s, cy - s * 0.8, fill=color, width=w, capstyle="round")
-        elif kind == "arrow":
-            c.create_line(cx - s, cy + s * 0.8, cx + s, cy - s * 0.8, fill=color, width=w,
-                          arrow="last", arrowshape=(6 * u, 7 * u, 3 * u))
-        elif kind == "text":
-            c.create_text(cx, cy, text="T", font=("Times New Roman", 15, "bold"), fill=color)
-        elif kind == "move":  # bốn mũi tên
-            shape = (4 * u, 4.5 * u, 2.2 * u)
-            c.create_line(cx - s * 1.05, cy, cx + s * 1.05, cy, fill=color, width=w, arrow="both", arrowshape=shape)
-            c.create_line(cx, cy - s * 1.05, cx, cy + s * 1.05, fill=color, width=w, arrow="both", arrowshape=shape)
-        else:
-            c.create_text(cx, cy, text=GLYPHS[kind], font=(ICON_FONT, 12), fill=color)
+        x0, x1, y0, y1 = item["x0"], item["x1"], item["y0"], item["y1"]
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        self._cell_bg(item, False, hover)
+        if which in ("select", "brush", "shapes"):
+            self._put_icon("chevron", BAR_FG, 10, cx, cy)
+            return
+        icon = {"rotate": "rotate", "flip": "flip", "outline": f"outline:{self.outline}",
+                "fill": f"fill:{self.fill}", "size": "size"}[which]
+        if which == "size":
+            self._put_icon(icon, BAR_FG, 22, cx, cy - 6 * u)
+            self._put_icon("chevron", BAR_FG, 10, cx, y1 - 10 * u)
+            return
+        color = self.color2 if which == "fill" and self.fill != "none" else BAR_FG
+        self._put_icon(icon, color, 18, x0 + 14 * u, cy)
+        if which in ("outline", "fill"):
+            c.create_text(x0 + 26 * u, cy, text="Viền" if which == "outline" else "Tô", font=(UI_FONT, 9),
+                          fill=BAR_FG, anchor="w")
+        self._put_icon("chevron", BAR_FG, 9, x1 - 8 * u, cy)
 
     def _item_at(self, x, y=0):
         return next((item for item in self.layout if item["x0"] <= x <= item["x1"]
@@ -862,6 +1357,12 @@ class Editor:
             item["action"]()
             self._refocus()
 
+    def _bar_right(self, event):
+        """Chuột phải vào bảng màu: chọn Màu 2 (như Paint)."""
+        item = self._item_at(event.x, event.y)
+        if item and item["key"][0] == "color":
+            self.set_color2(item["key"][1])
+
     def _refocus(self):
         """Sau khi bấm thanh công cụ: bàn phím trở lại ảnh (để gõ chữ tiếp)."""
         if self.closed:
@@ -876,30 +1377,83 @@ class Editor:
             return f"Tự động ({round(self._text_lay.px / pt_to_px(1, self.u))})"
         return "Tự động"
 
-    def _popup(self, which):
-        """Danh sách chọn font / cỡ chữ, mở ngay dưới ô tương ứng trên thanh công cụ."""
-        item = next(i for i in self.layout if i["key"] == (which,))
-        if getattr(self, "_menu", None) is not None:
+    def _popup(self, key):
+        """Danh sách chọn, mở ngay dưới nút tương ứng trên thanh công cụ."""
+        item = next(i for i in self.layout if i["key"] == key)
+        if key == ("menu", "shapes"):  # mở ngay dưới thư viện hình
+            item = next(i for i in self.layout if i["key"] == ("tool", geo.GALLERY[0][0]))
+        if self._menu is not None:
             self._menu.destroy()
         menu = tk.Menu(self.win, tearoff=0, bg=FIELD_BG, fg=BAR_FG, activebackground=SELECTED_BG,
-                       activeforeground="#ffffff", selectcolor=ACCENT_FG, bd=0, relief="flat")
+                       activeforeground="#ffffff", selectcolor=ACCENT_FG, bd=0, relief="flat", font=(UI_FONT, 10))
+        images = []
         var = tk.StringVar(master=menu)
-        if which == "font":
+        u = self.u
+
+        def image(name, w=20, h=None):
+            photo = ImageTk.PhotoImage(icon_image(name, BAR_FG, round(w * u), round((h or w) * u)), master=menu)
+            images.append(photo)
+            return photo
+
+        def choice(label, value, command, icon=None, **kw):
+            options = {"image": icon, "compound": "left"} if icon else {}
+            menu.add_radiobutton(label="  " + label, variable=var, value=value, command=command, **options, **kw)
+
+        which = key[-1]
+        if key == ("font",):
             var.set(self.text_style["font"])
             for family in self.fonts:
                 menu.add_radiobutton(label=family, font=(family, 11), variable=var, value=family,
                                      command=lambda f=family: self.set_text_style(font=f))
-        else:
+        elif key == ("size",):
             var.set("auto" if self.text_style["auto"] else str(self.text_style["pt"]))
-            menu.add_radiobutton(label="Tự động (vừa khung hình)", font=(UI_FONT, 10), variable=var, value="auto",
+            menu.add_radiobutton(label="Tự động (vừa khung hình)", variable=var, value="auto",
                                  command=lambda: self.set_text_style(auto=True))
             menu.add_separator()
             for pt in TEXT_SIZES:
-                menu.add_radiobutton(label=f"{pt} pt", font=(UI_FONT, 10), variable=var, value=str(pt),
+                menu.add_radiobutton(label=f"{pt} pt", variable=var, value=str(pt),
                                      command=lambda p=pt: self.set_text_style(auto=False, pt=p))
+        elif which == "select":
+            var.set(self.select_mode)
+            choice("Chọn hình chữ nhật", "rect", lambda: self.set_select_mode("rect"), image("select"))
+            choice("Chọn tự do (vẽ đường bao)", "free", lambda: self.set_select_mode("free"), image("pencil"))
+            menu.add_separator()
+            menu.add_command(label="  Chọn cả ảnh            Ctrl+A", command=self.select_all)
+            state = "normal" if self.sel is not None else "disabled"
+            menu.add_command(label="  Xóa vùng chọn          Delete", command=self.delete_selection, state=state)
+            menu.add_command(label="  Cắt ảnh theo vùng chọn", command=self.crop, state=state)
+        elif which == "rotate":
+            for label, op in (("Xoay phải 90°", Image.Transpose.ROTATE_270), ("Xoay trái 90°", Image.Transpose.ROTATE_90),
+                              ("Xoay 180°", Image.Transpose.ROTATE_180)):
+                menu.add_command(label="  " + label, command=lambda o=op: self.transform(o))
+        elif which == "flip":
+            for label, op in (("Lật dọc (trên xuống dưới)", Image.Transpose.FLIP_TOP_BOTTOM),
+                              ("Lật ngang (trái sang phải)", Image.Transpose.FLIP_LEFT_RIGHT)):
+                menu.add_command(label="  " + label, command=lambda o=op: self.transform(o))
+        elif which == "brush":
+            var.set(self.brush if self.tool in BRUSH_NAMES else "")
+            for kind, name in BRUSHES:
+                choice(name, kind, lambda k=kind: self.set_tool(k), image(kind, 44, 22))
+        elif which == "shapes":
+            var.set(self.tool)
+            for i, (kind, name) in enumerate(geo.GALLERY):
+                choice(name, kind, lambda k=kind: self.set_tool(k), image(kind, 22), columnbreak=i and i % 6 == 0)
+        elif which == "outline":
+            var.set(self.outline)
+            for value, name in OUTLINES:
+                choice(name, value, lambda v=value: self.set_outline(v), image(f"outline:{value}"))
+        elif which == "fill":
+            var.set(self.fill)
+            for value, name in FILLS:
+                choice(name, value, lambda v=value: self.set_fill(v), image(f"fill:{value}"))
+        elif which == "size":
+            var.set(str(self.width_base))
+            for size in SIZES:
+                choice(f"{size} px", str(size), lambda s=size: self.set_width(s), image(f"size:{size}", 56, 18))
+        self._menu_images = images
         self._menu_open = True
         try:
-            menu.tk_popup(round(self.bar_pos[0] + item["x0"]), round(self.bar_pos[1] + item["y1"] - 4 * self.u))
+            menu.tk_popup(round(self.bar_pos[0] + item["x0"]), round(self.bar_pos[1] + item["y1"] + 2 * u))
         finally:
             menu.grab_release()
             self._menu_open = False
@@ -918,7 +1472,7 @@ class Editor:
         gap, height = round(6 * self.u), tip.winfo_reqheight()
         x = round(bx + (item["x0"] + item["x1"]) / 2 - tip.winfo_reqwidth() / 2)
         y = by - height - gap  # phía trên cửa sổ: không che ảnh
-        if item["y0"] > 0 or y < self.work[1]:
+        if item["y0"] >= RIB * self.u - 1 or y < self.work[1]:
             y = round(by + item["y1"] + gap)
         tip.geometry(f"+{x}+{y}")
         self._tip = tip
@@ -953,15 +1507,33 @@ class Editor:
     def set_tool(self, kind):
         if kind != "text":
             self._finish_text()
-        if kind not in ("eraser", "move", "text"):
+        if kind != self.tool:
+            self._finish_pending()
+        if kind != "select":
+            self._drop_selection()
+        self._cancel_crop()
+        if kind in DRAW_TOOLS:
             self.last_draw_tool = kind
+        if kind in BRUSH_NAMES:
+            self.brush = kind
+        if kind in geo.NAMES and kind not in [k for k, _ in geo.GALLERY[:VISIBLE_SHAPES]]:
+            self.extra_shape = kind
         self.tool = kind
-        self.canvas.configure(cursor={"eraser": ERASER_CURSOR, "move": MOVE_CURSOR,
-                                      "text": TEXT_CURSOR}.get(kind, self.draw_cursor))
+        self._apply_cursor()
         self._update_bar()
 
+    def _apply_cursor(self, cursor=None):
+        if self.closed:
+            return
+        cursor = cursor or {"eraser": ERASER_CURSOR, "move": MOVE_CURSOR, "text": TEXT_CURSOR,
+                            "picker": "tcross", "zoom": "sizing"}.get(self.tool, self.draw_cursor)
+        try:
+            self.canvas.configure(cursor=cursor)
+        except tk.TclError:
+            self.canvas.configure(cursor=self.draw_cursor)
+
     def set_color(self, color):
-        """Đổi màu; đang gõ chữ thì đổi màu chữ đó luôn."""
+        """Đổi Màu 1; đang gõ chữ thì đổi màu chữ đó luôn."""
         self.color = color
         if self.editing is not None:
             self.editing[0].color = color
@@ -970,11 +1542,51 @@ class Editor:
             self.set_tool(self.last_draw_tool)
         self._draw_bar()
 
+    def set_color2(self, color):
+        self.color2 = color
+        self._draw_bar()
+
+    def set_slot(self, slot):
+        self.slot = slot
+        self._draw_bar()
+
+    def pick_palette(self, color):
+        """Bấm bảng màu: đặt màu cho ô màu đang chọn (Màu 1 hoặc Màu 2)."""
+        (self.set_color if self.slot == 1 else self.set_color2)(color)
+
+    def swap_colors(self):
+        color, color2 = self.color, self.color2
+        self.set_color2(color)
+        self.set_color(color2)
+
+    def edit_color(self):
+        from tkinter import colorchooser
+        current = self.color if self.slot == 1 else self.color2
+        result = self._dialog(lambda: colorchooser.askcolor(color=current, parent=self.win, title="Chọn màu"))
+        if result and result[1]:
+            self.pick_palette(result[1])
+
     def set_width(self, base):
         self.width_base = base
         if self.tool in ("eraser", "move", "text"):
             self.set_tool(self.last_draw_tool)
         self._draw_bar()
+
+    def set_outline(self, value):
+        self.outline = value
+        if self.tool not in geo.NAMES:
+            self.set_tool(self.last_draw_tool if self.last_draw_tool in geo.NAMES else "rect")
+        self._draw_bar()
+
+    def set_fill(self, value):
+        self.fill = value
+        if self.tool not in geo.FILLABLE:
+            self.set_tool(self.last_draw_tool if self.last_draw_tool in geo.FILLABLE else "rect")
+        self._draw_bar()
+
+    def set_select_mode(self, mode):
+        self.select_mode = mode
+        self.set_tool("select")
 
     def set_text_style(self, **changes):
         """Đổi định dạng chữ (font, cỡ, đậm, nghiêng...): cho chữ đang gõ và các chữ viết sau."""
@@ -995,27 +1607,42 @@ class Editor:
         return self._shortcut(event)
 
     def _shortcut(self, event):
-        if event.state & 0x0004:  # đang giữ Ctrl: đã có phím riêng
+        if event.state & CONTROL_MASK:  # đang giữ Ctrl: đã có phím riêng
+            return
+        keysym = getattr(event, "keysym", "")
+        if keysym == "Delete":
+            self.delete_selection()
+            return
+        if keysym in ("Return", "KP_Enter"):
+            self._finish_pending()
             return
         key = (event.char or "").lower()
-        for kind, _, letter in TOOLS:
-            if key == letter:
-                self.set_tool(kind)
-                return
-        if key and key in "123456":
-            self.set_color(COLORS[int(key) - 1])
+        if key in SHORTCUTS:
+            self.set_tool(SHORTCUTS[key])
+        elif key and key in "123456789":
+            self.pick_palette(COLORS[int(key) - 1])
 
-    # ---------- vẽ và tẩy ----------
-    def _to_image(self, event):
-        return clamp_point((event.x / self.scale, event.y / self.scale), self.image.size,
-                           self.width_base * self.u / 2)
+    # ---------- tọa độ ----------
+    def _cpos(self, event):
+        """Vị trí chuột trên ảnh hiển thị (tính cả phần đã cuộn khi phóng to)."""
+        return self.canvas.canvasx(event.x), self.canvas.canvasy(event.y)
 
-    # ---------- di chuyển ảnh ----------
+    def _to_image(self, event, margin=None):
+        x, y = self._cpos(event)
+        margin = self.width_base * self.u / 2 if margin is None else margin
+        return clamp_point((x / self.scale, y / self.scale), self.image.size, margin)
+
+    def _pixel(self, event):
+        x, y = self._cpos(event)
+        width, height = self.image.size
+        return min(max(int(x / self.scale), 0), width - 1), min(max(int(y / self.scale), 0), height - 1)
+
+    # ---------- di chuyển cửa sổ, phóng to ----------
     def _move_start(self, event):
         """Bắt đầu dời cửa sổ: chuột phải trên ảnh, công cụ Di chuyển, chỗ trống thanh tiêu đề, phần kính mờ."""
         self.canvas.focus_set()
         self._move_from = (event.x_root, event.y_root, self.rect[0], self.rect[1])
-        self.canvas.configure(cursor=MOVE_CURSOR)
+        self._apply_cursor(MOVE_CURSOR)
 
     def _move_drag(self, event):
         if self._move_from is None:
@@ -1025,55 +1652,165 @@ class Editor:
 
     def _move_end(self, _event):
         self._move_from = None
-        self.set_tool(self.tool)  # trả lại con trỏ của công cụ đang chọn
+        self._apply_cursor()  # trả lại con trỏ của công cụ đang chọn
+
+    def _right_press(self, event):
+        if self.tool == "zoom":
+            self.zoom_out(self._cpos(event))
+        else:
+            self._move_start(event)
 
     def move_to(self, x, y, fit=False):
         """Dời cửa sổ cho góc trên trái của ảnh nằm tại (x, y) (fit: cửa sổ lọt hẳn trong màn hình)."""
         b, (ix, iy) = self.border, self.image_at
         self._place_window(round(x) - b - ix, round(y) - b - self.bar_size[1] - iy, fit)
 
+    def _wheel(self, event):
+        if self.closed:
+            return
+        steps = 1 if event.delta > 0 else -1
+        if event.state & CONTROL_MASK:
+            x = self.canvas.canvasx(event.x_root - self.canvas.winfo_rootx())
+            y = self.canvas.canvasy(event.y_root - self.canvas.winfo_rooty())
+            (self.zoom_in if steps > 0 else self.zoom_out)((x, y))
+        elif event.state & SHIFT_MASK:
+            self.canvas.xview_scroll(-steps * round(60 * self.u), "units")
+        else:
+            self.canvas.yview_scroll(-steps * round(60 * self.u), "units")
+
+    def _view_pixels(self, scale):
+        return self.image.width * self.image.height * scale * scale
+
+    def zoom_in(self, focus=None):
+        for level in ZOOMS:
+            if level > self.scale + 1e-6:
+                if self._view_pixels(level) <= MAX_VIEW_PIXELS:
+                    self._zoom_to(level, focus)
+                return
+
+    def zoom_out(self, focus=None):
+        lower = [z for z in ZOOMS if self.fit - 1e-6 <= z < self.scale - 1e-6]
+        target = lower[-1] if lower else (self.fit if self.scale > self.fit + 1e-6 else None)
+        if target is not None:
+            self._zoom_to(target, focus)
+
+    def zoom_fit(self):
+        if abs(self.scale - self.fit) > 1e-6:
+            self._zoom_to(self.fit)
+
+    def _zoom_to(self, scale, focus=None):
+        """Đổi mức phóng, giữ điểm dưới chuột (focus, tọa độ ảnh hiển thị) đứng yên nếu được."""
+        c = self.canvas
+        if focus is None:
+            focus = (c.canvasx(self.view_size[0] / 2), c.canvasy(self.view_size[1] / 2))
+        wx, wy = focus[0] - c.canvasx(0), focus[1] - c.canvasy(0)
+        ix, iy = focus[0] / self.scale, focus[1] / self.scale
+        x0, y0 = self.rect[:2]
+        self.scale = scale
+        self._update_base()
+        self._relayout()
+        self._rerender()
+        self.move_to(x0, y0, fit=True)
+        dw, dh = self.display_size
+        c.xview_moveto(max(0.0, (ix * scale - wx) / dw))
+        c.yview_moveto(max(0.0, (iy * scale - wy) / dh))
+
+    # ---------- chuột trên ảnh ----------
     def _press(self, event):
         self.canvas.focus_set()
-        if self.tool == "move":
+        self._down = True
+        tool = self.tool
+        if tool == "move":
             self._move_start(event)
             return
-        if self.tool == "eraser":
-            self.erasing = True
-            self._erase_at(event.x, event.y)
+        if tool == "eraser":
+            self.erasing, self._erase_marked = True, False
+            self._erase_at(*self._cpos(event))
             return
-        if self.tool == "text":
+        if tool == "text":
             self._text_press(event)
             return
+        if tool == "select":
+            self._sel_press(event)
+            return
+        if tool == "crop":
+            self._crop_from = self._to_image(event, 0)
+            self._draw_crop(self._crop_from)
+            return
+        if tool in ("fill", "picker", "zoom"):
+            self._down = False
+            {"fill": self._fill_at, "picker": self._pick_at}.get(tool, lambda e: self.zoom_in(self._cpos(e)))(event)
+            return
         point = self._to_image(event)
-        self.current = Shape(self.tool, self.color, self.width_base * self.u, [point, point])
+        shape = self.current
+        if shape is not None and shape.kind == "curve" and self.bend in (1, 2):
+            self._bend_from = list(shape.points)
+            shape.points = geo.bend(self._bend_from, point, self.bend)
+            self._redraw_current()
+            return
+        if shape is not None and shape.kind == "polygon":
+            shape.points.append(point)
+            self._redraw_current()
+            return
+        self._finish_pending()
+        self.current, self.bend = self._new_shape(tool, point), 0
         self._redraw_current()
+
+    def _new_shape(self, kind, point):
+        width = self.width_base * self.u
+        fill = self.color2 if kind in geo.FILLABLE and self.fill != "none" else ""
+        shape = Shape(kind, self.color, width, [point] if kind in BRUSH_KINDS else [point, point], fill=fill,
+                      fill_alpha=SOFT_ALPHA if self.fill == "soft" else 255,
+                      dash=self.outline == "dash" and kind not in BRUSH_KINDS,
+                      outline=self.outline != "none" or not fill)
+        if kind == "marker":
+            shape.width = max(width * 3, 10 * self.u)
+        elif kind == "calligraphy":
+            shape.width = max(width * 2, 6 * self.u)
+        elif kind == "airbrush":
+            shape.style["seed"] = random.randrange(1 << 30)
+        return shape
 
     def _drag(self, event):
         if self._move_from is not None:
             self._move_drag(event)
             return
         if self.erasing:
-            self._erase_at(event.x, event.y)
+            self._erase_at(*self._cpos(event))
             return
         if self._text_drag is not None:
             self._text_drag_to(event)
+            return
+        if self._sel_drag is not None or self._sel_new is not None:
+            self._sel_motion(event)
+            return
+        if self._crop_from is not None:
+            self._draw_crop(self._to_image(event, 0))
             return
         shape = self.current
         if shape is None:
             return
         point = self._to_image(event)
-        if shape.kind == "pen":
+        kind = shape.kind
+        if kind in BRUSH_KINDS:
             last = shape.points[-1]
-            if math.hypot(point[0] - last[0], point[1] - last[1]) * self.scale < 1.5:
+            gap = max(2.0, spray_radius(shape.width) * self.scale * 0.5) if kind == "airbrush" else 1.5
+            if math.hypot(point[0] - last[0], point[1] - last[1]) * self.scale < gap:
                 return
             shape.points.append(point)
+            self._extend_current()
+            return
+        if kind == "curve" and self.bend in (1, 2):
+            shape.points = geo.bend(self._bend_from or shape.points, point, self.bend)
         else:
+            anchor = shape.points[-2] if kind == "polygon" and len(shape.points) > 1 else shape.points[0]
             if event.state & SHIFT_MASK:
-                point = clamp_point(constrain(shape.kind, shape.points[0], point), self.image.size, shape.width / 2)
+                point = clamp_point(constrain(kind, anchor, point), self.image.size, shape.width / 2)
             shape.points[-1] = point
         self._redraw_current()
 
     def _release(self, event):
+        self._down = False
         if self._move_from is not None:
             self._move_end(event)
             return
@@ -1083,38 +1820,232 @@ class Editor:
         if self._text_drag is not None:
             drag, self._text_drag = self._text_drag, None
             if not drag[3] and self.editing is not None:  # bấm (không kéo) vào chữ: đặt con trỏ tại đó
-                self._caret_at(event.x, event.y)
+                self._caret_at(*self._cpos(event))
             return
-        shape, self.current = self.current, None
+        if self._sel_drag is not None or self._sel_new is not None:
+            self._sel_release()
+            return
+        if self._crop_from is not None:
+            self._crop_release()
+            return
+        shape = self.current
         if shape is None:
             return
-        if is_tiny(shape):
-            for item in self.current_items:
-                self.canvas.delete(item)
-        else:
-            entry = [shape, self.current_items]
-            self.entries.append(entry)
-            self.history.append(("add", entry))
-            self.copied = False
-        self.current_items = []
+        if shape.kind == "curve":  # như Paint: kéo đường thẳng, rồi kéo hai lần nữa để uốn
+            if self.bend == 0:
+                if is_tiny(shape):
+                    self._cancel_current()
+                else:
+                    self.bend = 1
+                return
+            if self.bend == 1:
+                self.bend = 2
+                return
+            self._commit_current()
+            return
+        if shape.kind == "polygon":  # kéo cạnh đầu (hoặc bấm từng đỉnh), bấm đúp / bấm lại điểm đầu để khép
+            pts = shape.points
+            if len(pts) == 2 and is_tiny(shape):
+                shape.points = [pts[0]]
+                self._redraw_current()
+            elif len(pts) >= 4 and math.dist(pts[-1], pts[0]) * self.scale <= 8 * self.u:
+                pts.pop()
+                self._close_polygon()
+            return
+        self._commit_current()
+
+    def _double(self, event):
+        """Bấm đúp: khép đa giác; bấm đúp vào chữ khi đang cầm công cụ vẽ: chuyển sang sửa chữ đó."""
+        if self.current is not None and self.current.kind == "polygon":
+            self._down = False
+            if len(self.current.points) > 1 and math.dist(self.current.points[-1], self.current.points[-2]) < 2:
+                self.current.points.pop()
+            self._close_polygon()
+            return
+        if self.tool in DRAW_TOOLS and self.text_entry_at(*self._cpos(event)):
+            self._cancel_current()  # lần bấm đầu của cú đúp có thể đã bắt đầu một hình
+            self.set_tool("text")
+        self._press(event)
 
     def _motion(self, event):
         """Đang cầm tẩy: con trỏ thành bàn tay khi nằm trên một nét vẽ (bấm là xóa nét đó).
-        Công cụ chữ: trên chữ đã viết thì con trỏ bốn mũi tên (bấm để sửa, kéo để dời)."""
+        Công cụ chữ: trên chữ đã viết thì con trỏ bốn mũi tên (bấm để sửa, kéo để dời).
+        Công cụ chọn: trên vùng chọn thì con trỏ bốn mũi tên (kéo để dời)."""
+        x, y = self._cpos(event)
         if self.tool == "eraser":
-            self.canvas.configure(cursor="hand2" if self.entry_at(event.x, event.y) else ERASER_CURSOR)
+            self._apply_cursor("hand2" if self.entry_at(x, y) else ERASER_CURSOR)
         elif self.tool == "text" and self._text_drag is None:
-            self.canvas.configure(cursor=MOVE_CURSOR if self.text_entry_at(event.x, event.y) else TEXT_CURSOR)
+            self._apply_cursor(MOVE_CURSOR if self.text_entry_at(x, y) else TEXT_CURSOR)
+        elif self.tool == "select" and not self._down:
+            inside = self.sel is not None and self._in_sel((x / self.scale, y / self.scale))
+            self._apply_cursor(MOVE_CURSOR if inside else self.draw_cursor)
+
+    # ---------- hình đang vẽ ----------
+    def _preview_items(self, shape):
+        """Vẽ nhanh hình đang kéo bằng nét của canvas (thả chuột thì vẽ lại cho mịn)."""
+        s, c = self.scale, self.canvas
+        w = max(1.0, shape.width * s)
+        color = _blend(shape.color, "#ffffff", 0.45) if shape.kind == "marker" else shape.color
+
+        def flat(points):
+            return [v for x, y in points for v in (x * s, y * s)]
+
+        items = []
+        if shape.kind == "airbrush":
+            for i in range(len(shape.points)):
+                items += self._spray_items(shape, i)
+            return items
+        if shape.kind == "calligraphy":
+            for i in range(1, max(2, len(shape.points))):
+                items += self._nib_items(shape, i)
+            return items
+        if shape.kind == "arrow":
+            p0, p1 = [(x * s, y * s) for x, y in shape.points[::len(shape.points) - 1]]
+            shaft_end, head = arrow_geometry(p0, p1, w)
+            segments = geo.dashes([p0, shaft_end], False, *_dash_pattern(w)) if shape.dash else [[p0, shaft_end]]
+            items += [c.create_line(*[v for p in seg for v in p], fill=color, width=w, capstyle="round")
+                      for seg in segments if len(seg) > 1]
+            items.append(c.create_polygon(*[v for p in head for v in p], fill=color, outline=color))
+            return items
+        paths = shape_paths(shape)
+        if shape.fill and shape.kind in geo.FILLABLE:
+            for pts, closed in paths:
+                if closed and len(pts) > 2:
+                    items.append(c.create_polygon(*flat(pts), fill=shape.fill, outline="",
+                                                  stipple="gray50" if shape.fill_alpha < 255 else ""))
+        if shape.outline or not shape.fill:
+            for pts, closed in paths:
+                pts = pts + pts[:1] if closed else pts
+                for seg in (geo.dashes([(x * s, y * s) for x, y in pts], False, *_dash_pattern(w))
+                            if shape.dash else [[(x * s, y * s) for x, y in pts]]):
+                    coords = [v for p in seg for v in p]
+                    if len(coords) == 2:
+                        coords += coords
+                    items.append(c.create_line(*coords, fill=color, width=w, capstyle="round", joinstyle="round"))
+        return items
+
+    def _spray_items(self, shape, index):
+        s = self.scale
+        dots, r = spray_dots(shape, index)
+        r = max(0.6, r * s)
+        return [self.canvas.create_oval(x * s - r, y * s - r, x * s + r, y * s + r, fill=shape.color, outline="")
+                for x, y in dots]
+
+    def _nib_items(self, shape, index):
+        s = self.scale
+        pts = shape.points
+        a, b = pts[max(0, index - 1)], pts[min(index, len(pts) - 1)]
+        half = shape.width * s * 0.5 * 0.7071
+        nx, ny = half, -half
+        coords = [a[0] * s + nx, a[1] * s + ny, b[0] * s + nx, b[1] * s + ny, b[0] * s - nx, b[1] * s - ny,
+                  a[0] * s - nx, a[1] * s - ny]
+        return [self.canvas.create_polygon(*coords, fill=shape.color, outline=shape.color)]
+
+    def _redraw_current(self):
+        self._delete_items(self.current_items)
+        self.current_items = self._preview_items(self.current) if self.current is not None else []
+
+    def _extend_current(self):
+        """Cọ đang kéo: thêm nét cho đoạn mới (phun sơn, thư pháp), các cọ khác vẽ lại cả nét."""
+        shape = self.current
+        if shape.kind == "airbrush":
+            self.current_items += self._spray_items(shape, len(shape.points) - 1)
+        elif shape.kind == "calligraphy":
+            self.current_items += self._nib_items(shape, len(shape.points) - 1)
+        else:
+            self._redraw_current()
+
+    def _cancel_current(self):
+        self._delete_items(self.current_items)
+        self.current, self.current_items, self.bend = None, [], 0
+
+    def _commit_current(self):
+        shape = self.current
+        self._cancel_current()
+        if shape is not None and not is_tiny(shape):
+            self._add_shape(shape)
+
+    def _close_polygon(self):
+        shape = self.current
+        if shape is not None and len(shape.points) >= 3:
+            shape.style["closed"] = True
+            self._commit_current()
+        else:
+            self._cancel_current()
+
+    def _finish_pending(self):
+        """Đường cong đang chờ uốn, đa giác đang chờ thêm đỉnh: chốt luôn như hiện tại."""
+        if self.current is None or self._down:
+            return
+        if self.current.kind == "polygon":
+            self._close_polygon()
+        else:
+            self._commit_current()
+
+    def _add_shape(self, shape):
+        self._checkpoint()
+        entry = [shape, []]
+        self.entries.append(entry)
+        self._render_entry(entry)
+
+    # ---------- hình đã vẽ trên canvas ----------
+    def _render_entry(self, entry):
+        """Vẽ (lại) một hình đã chốt lên canvas: ảnh mịn đúng như ảnh sẽ chép ra, giữ nguyên lớp."""
+        if self.closed:
+            return
+        got = shape_sprite(entry[0], self.image.size, self.scale)
+        if got is None:
+            self._delete_items(entry[1])
+            entry[1] = []
+            return
+        sprite, x, y = got
+        photo = ImageTk.PhotoImage(sprite, master=self.win)
+        if entry[1]:
+            item = entry[1][0]
+            self._delete_items(entry[1][1:])
+            self.canvas.itemconfigure(item, image=photo)
+            self.canvas.coords(item, x, y)
+        else:
+            item = self.canvas.create_image(x, y, image=photo, anchor="nw")
+            self.canvas.tag_raise("overlay")
+        entry[1] = [item]
+        self._photos[item] = photo
+        self._sprites[item] = (sprite, x, y)
+
+    def _rerender(self):
+        """Vẽ lại mọi thứ trên ảnh theo mức phóng mới."""
+        for entry in self.entries:
+            if entry is self.editing:
+                self._render_text(entry)
+            else:
+                self._render_entry(entry)
+        self._draw_sel()
+        if self.current is not None:
+            self._redraw_current()
 
     def entry_at(self, x, y, kinds=None):
-        """Nét vẽ nằm trên cùng tại điểm (x, y) trên canvas, hoặc None. Bấm trong lòng khung / vòng tròn
-        không tính: phải bấm trúng nét (chữ thì bấm vào đâu trong khối chữ cũng được)."""
+        """Hình nằm trên cùng tại điểm (x, y) trên ảnh hiển thị, hoặc None. Bấm trong lòng khung / vòng tròn
+        không tô thì không tính: phải bấm trúng nét (chữ thì bấm vào đâu trong khối chữ cũng được)."""
         r = ERASE_RADIUS * self.u
-        hits = set(self.canvas.find_overlapping(x - r, y - r, x + r, y + r))
         for entry in reversed(self.entries):
-            if (kinds is None or entry[0].kind in kinds) and hits.intersection(entry[1]):
+            if (kinds is None or entry[0].kind in kinds) and self._hits(entry, x, y, r):
                 return entry
         return None
+
+    def _hits(self, entry, x, y, r):
+        for item in entry[1]:
+            info = self._sprites.get(item)
+            if info is None or entry[0].kind == "text":
+                box = self.canvas.bbox(item)
+                if box and box[0] - r <= x <= box[2] + r and box[1] - r <= y <= box[3] + r:
+                    return True
+                continue
+            sprite, sx, sy = info
+            area = (max(0, math.floor(x - r - sx)), max(0, math.floor(y - r - sy)),
+                    min(sprite.width, math.ceil(x + r - sx)), min(sprite.height, math.ceil(y + r - sy)))
+            if area[2] > area[0] and area[3] > area[1] and sprite.getchannel("A").crop(area).getextrema()[1] > 40:
+                return True
+        return False
 
     def text_entry_at(self, x, y):
         return self.entry_at(x, y, ("text",))
@@ -1123,101 +2054,478 @@ class Editor:
         for item in items:
             self.canvas.delete(item)
             self._photos.pop(item, None)
+            self._sprites.pop(item, None)
 
     def _erase_at(self, x, y):
         entry = self.entry_at(x, y)
         if entry is None:
             return
-        index = self.entries.index(entry)
+        if not (self.erasing and self._erase_marked):  # kéo tẩy qua nhiều nét: hoàn tác một lần là đủ
+            self._checkpoint()
+            self._erase_marked = self.erasing
         self._delete_items(entry[1])
-        del self.entries[index]
-        self.history.append(("erase", index, entry))
-        self.copied = False
-        self.canvas.configure(cursor=ERASER_CURSOR)
-
-    def _redraw_current(self):
-        for item in self.current_items:
-            self.canvas.delete(item)
-        self.current_items = self._canvas_items(self.current)
-
-    def _canvas_items(self, shape):
-        """Vẽ hình lên canvas (tọa độ hiển thị) để xem trước; ảnh chép ra được vẽ lại bằng render()."""
-        if shape.kind == "text":
-            entry = [shape, []]
-            self._render_text(entry)
-            return entry[1]
-        s = self.scale
-        w = max(1.0, shape.width * s)
-        points = [(x * s, y * s) for x, y in shape.points]
-        c, color = self.canvas, shape.color
-        if shape.kind in ("rect", "ellipse"):
-            box = _box(points)
-            make = c.create_rectangle if shape.kind == "rect" else c.create_oval
-            return [make(*box, outline=color, width=w)]
-        if shape.kind == "line":
-            return [c.create_line(*points[0], *points[-1], fill=color, width=w, capstyle="round")]
-        if shape.kind == "arrow":
-            shaft_end, head = arrow_geometry(points[0], points[-1], w)
-            return [c.create_line(*points[0], *shaft_end, fill=color, width=w, capstyle="round"),
-                    c.create_polygon(*[v for p in head for v in p], fill=color, outline=color)]
-        flat = [v for p in points for v in p]
-        if len(points) == 1:
-            flat += flat
-        return [c.create_line(*flat, fill=color, width=w, capstyle="round", joinstyle="round", smooth=True)]
-
-    def undo(self):
-        """Hoàn tác lần vẽ, lần tẩy hoặc lần sửa chữ gần nhất (đang gõ chữ: chốt chữ đó rồi hoàn tác nó)."""
-        self._finish_text()
-        if self.current is not None or self.erasing or not self.history:
-            return
-        action = self.history.pop()
-        if action[0] == "add":
-            entry = action[1]
-            self._delete_items(entry[1])
-            entry[1] = []
-            self.entries.remove(entry)
-        elif action[0] == "edit":  # chữ đã sửa / dời: trả về như trước
-            _, entry, before = action
-            entry[0] = before
-            self._render_text(entry)
-        else:
-            _, index, entry = action
-            entry[1] = self._canvas_items(entry[0])
-            self.entries.insert(index, entry)
-            if index + 1 < len(self.entries) and self.entries[index + 1][1]:  # nằm lại đúng lớp cũ
-                for item in entry[1]:
-                    self.canvas.tag_lower(item, self.entries[index + 1][1][0])
-        self.copied = not self.entries
+        entry[1] = []
+        self.entries = [e for e in self.entries if e is not entry]
+        self._apply_cursor(ERASER_CURSOR)
 
     @property
     def shapes(self):
         return [entry[0] for entry in self.entries]
 
+    # ---------- hoàn tác / làm lại ----------
+    @property
+    def _dragging(self):
+        """Đang giữ chuột kéo một hình, tẩy, vùng chọn hay khung cắt."""
+        return self._down and (self.current is not None or self.erasing or self._sel_drag is not None
+                               or self._sel_new is not None or self._crop_from is not None)
+
+    def _state(self):
+        return self.image, tuple(self.shapes)
+
+    def _checkpoint(self, state=None):
+        """Ghi trạng thái hiện tại (trước khi đổi) để hoàn tác."""
+        self.history.append(state or self._state())
+        del self.history[:-HISTORY_LIMIT]
+        self.redo_stack.clear()
+        self.copied = False
+        if not self.closed:
+            self._draw_bar()
+
+    def undo(self):
+        """Hoàn tác lần vẽ, tẩy, sửa chữ, cắt, xoay... gần nhất (đang gõ chữ: chốt chữ đó rồi hoàn tác nó;
+        đường cong / đa giác đang vẽ dở: bỏ nó)."""
+        self._finish_text()
+        if self.closed or self._dragging:
+            return
+        if self.current is not None:
+            self._cancel_current()
+            return
+        self._cancel_crop()
+        self._drop_selection()
+        if self.history:
+            self.redo_stack.append(self._state())
+            self._restore(self.history.pop())
+
+    def redo(self):
+        self._finish_text()
+        if self.closed or self._dragging or not self.redo_stack:
+            return
+        self._cancel_current()
+        self._drop_selection()
+        self.history.append(self._state())
+        self._restore(self.redo_stack.pop())
+
+    def _restore(self, state):
+        image, shapes = state
+        if image is not self.image:
+            self._set_image(image, shapes)
+        else:
+            old = {id(entry[0]): entry for entry in self.entries}
+            entries = []
+            for shape in shapes:
+                entries.append(old.pop(id(shape), None) or [shape, []])
+            for entry in old.values():
+                self._delete_items(entry[1])
+                entry[1] = []
+            self.entries = entries
+            for entry in entries:  # đúng thứ tự lớp cũ
+                if not entry[1]:
+                    self._render_entry(entry)
+                for item in entry[1]:
+                    self.canvas.tag_raise(item)
+            self.canvas.tag_raise("overlay")
+        self.copied = self.image is self.original and not self.entries
+        self._draw_bar()
+
+    def _set_image(self, image, shapes=()):
+        """Thay ảnh (cắt, xoay, đổi cỡ, gộp hình vào ảnh...) và các hình vẽ trên nó."""
+        resized = image.size != self.image.size
+        self.image = image
+        for entry in self.entries:
+            self._delete_items(entry[1])
+        self.entries = [[shape, []] for shape in shapes]
+        if resized:
+            x0, y0 = self.rect[:2]
+            self.fit = self.scale = fit_scale(image.size, self.room)
+            self.canvas.xview_moveto(0)
+            self.canvas.yview_moveto(0)
+            self._update_base()
+            self._relayout()
+            self.move_to(x0, y0, fit=True)
+        else:
+            self._update_base()
+        for entry in self.entries:
+            self._render_entry(entry)
+        self._draw_sel()
+
+    def _flat(self):
+        return render(self.image, self.shapes)
+
+    # ---------- vùng chọn ----------
+    def _sel_press(self, event):
+        x, y = self._cpos(event)
+        p = (x / self.scale, y / self.scale)
+        if self.sel is not None and self._in_sel(p):
+            if self.sel["float"] is None:
+                self._lift()
+            self._sel_drag = (p, self.sel["box"])
+            return
+        self._drop_selection()
+        q = clamp_point(p, self.image.size)
+        self._sel_new = [q, q] if self.select_mode == "rect" else [q]
+        self._draw_sel_outline(self._sel_new, closed=self.select_mode == "rect")
+
+    def _sel_motion(self, event):
+        x, y = self._cpos(event)
+        p = (x / self.scale, y / self.scale)
+        if self._sel_drag is not None:
+            (sx, sy), (left, top, right, bottom) = self._sel_drag
+            dx, dy = round(p[0] - sx), round(p[1] - sy)
+            self.sel["box"] = (left + dx, top + dy, right + dx, bottom + dy)
+            self._draw_sel()
+            return
+        q = clamp_point(p, self.image.size)
+        if self.select_mode == "rect":
+            self._sel_new[-1] = q
+        elif math.dist(q, self._sel_new[-1]) * self.scale >= 2:
+            self._sel_new.append(q)
+        self._draw_sel_outline(self._sel_new, closed=self.select_mode == "rect")
+
+    def _sel_release(self):
+        if self._sel_drag is not None:
+            self._sel_drag = None
+            return
+        points, self._sel_new = self._sel_new, None
+        self.canvas.delete("sel")
+        width, height = self.image.size
+        if self.select_mode == "rect":
+            points = [points[0], (points[0][0], points[-1][1]), points[-1], (points[-1][0], points[0][1])]
+        left, top, right, bottom = geo.bounds(points)
+        box = (max(0, math.floor(left)), max(0, math.floor(top)), min(width, math.ceil(right)),
+               min(height, math.ceil(bottom)))
+        if box[2] - box[0] < 2 or box[3] - box[1] < 2 or len(points) < 3:
+            return
+        mask = path = None
+        if self.select_mode == "free":
+            path = [(x - box[0], y - box[1]) for x, y in points]
+            mask = Image.new("L", (box[2] - box[0], box[3] - box[1]), 0)
+            ImageDraw.Draw(mask).polygon(path, fill=255)
+            if not mask.getbbox():
+                return
+        self.sel = {"box": box, "mask": mask, "path": path, "float": None}
+        self._draw_sel()
+
+    def _in_sel(self, point):
+        left, top, right, bottom = self.sel["box"]
+        return left <= point[0] < right and top <= point[1] < bottom
+
+    def _lift(self):
+        """Nhấc điểm ảnh trong vùng chọn lên để dời / xoay (gộp hình vẽ vào ảnh trước); chỗ cũ tô Màu 2."""
+        sel = self.sel
+        self._finish_text()
+        self._checkpoint()
+        flat = self._flat()
+        piece = flat.crop(sel["box"]).convert("RGBA")
+        if sel["mask"] is not None:
+            piece.putalpha(sel["mask"])
+        hole = flat.copy()
+        hole.paste(ImageColor.getrgb(self.color2)[:3], sel["box"], sel["mask"])
+        sel["float"] = piece
+        self._set_image(hole, [])
+
+    def _drop_selection(self):
+        """Bỏ vùng chọn; điểm ảnh đang nhấc lên thì đặt xuống chỗ hiện tại."""
+        sel, self.sel, self._sel_drag = self.sel, None, None
+        if not hasattr(self, "canvas"):
+            return
+        self.canvas.delete("sel")
+        if sel is not None and sel["float"] is not None:
+            image = self.image.copy()
+            image.paste(sel["float"], sel["box"][:2], sel["float"])
+            self._set_image(image, self.shapes)
+
+    def delete_selection(self):
+        sel = self.sel
+        if sel is None:
+            return
+        if sel["float"] is None:
+            self._finish_text()
+            self._checkpoint()
+            flat = self._flat()
+            flat.paste(ImageColor.getrgb(self.color2)[:3], sel["box"], sel["mask"])
+            self.sel = None
+            self._set_image(flat, [])
+        else:  # đã nhấc lên (chỗ cũ đã tô Màu 2): bỏ luôn phần nhấc lên
+            self.sel = None
+            self.canvas.delete("sel")
+
+    def select_all(self):
+        if self.editing is not None or self.closed:
+            return
+        self.set_tool("select")
+        self._drop_selection()
+        width, height = self.image.size
+        self.sel = {"box": (0, 0, width, height), "mask": None, "path": None, "float": None}
+        self._draw_sel()
+
+    def _draw_sel_outline(self, points, closed):
+        self.canvas.delete("sel")
+        s = self.scale
+        if closed:
+            (x0, y0), (x1, y1) = points[0], points[-1]
+            points = [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)]
+        coords = [v for x, y in points for v in (x * s, y * s)]
+        if len(coords) < 4:
+            coords += coords
+        for color, dash in (("#ffffff", ()), ("#202124", (4, 3))):
+            self.canvas.create_line(*coords, fill=color, width=1, dash=dash, tags=("overlay", "sel"))
+
+    def _draw_sel(self):
+        """Vùng chọn: viền nét đứt trắng đen (thấy trên mọi nền) và phần điểm ảnh đang nhấc lên (nếu có)."""
+        if not hasattr(self, "canvas"):
+            return
+        self.canvas.delete("sel")
+        sel = self.sel
+        if sel is None:
+            return
+        s = self.scale
+        left, top, right, bottom = sel["box"]
+        if sel["float"] is not None:
+            piece = sel["float"]
+            if abs(s - 1) > 1e-6:
+                piece = piece.resize((max(1, round(piece.width * s)), max(1, round(piece.height * s))),
+                                     Image.Resampling.NEAREST if s >= 2 else Image.Resampling.LANCZOS)
+            self._float_photo = ImageTk.PhotoImage(piece, master=self.win)
+            self.canvas.create_image(round(left * s), round(top * s), image=self._float_photo, anchor="nw",
+                                     tags=("overlay", "sel"))
+        if sel["path"] is not None:
+            points = [(left + x, top + y) for x, y in sel["path"]]
+            points.append(points[0])
+            coords = [v for x, y in points for v in (x * s, y * s)]
+            for color, dash in (("#ffffff", ()), ("#202124", (4, 3))):
+                self.canvas.create_line(*coords, fill=color, width=1, dash=dash, tags=("overlay", "sel"))
+        box = (left * s, top * s, right * s - 1, bottom * s - 1)
+        for color, dash in (("#ffffff", ()), ("#202124", (4, 3))):
+            self.canvas.create_rectangle(*box, outline=color, width=1, dash=dash, tags=("overlay", "sel"))
+
+    # ---------- ảnh: cắt, xoay, lật, đổi cỡ ----------
+    def _draw_crop(self, point):
+        self._crop_to = point
+        self.canvas.delete("crop")
+        if self._crop_from is None:
+            return
+        s, (dw, dh) = self.scale, self.display_size
+        left, top, right, bottom = [v * s for v in geo.norm_box(self._crop_from, point)]
+        for box in ((0, 0, dw, top), (0, bottom, dw, dh), (0, top, left, bottom), (right, top, dw, bottom)):
+            if box[2] > box[0] and box[3] > box[1]:
+                self.canvas.create_rectangle(*box, fill="#000000", outline="", stipple="gray50",
+                                             tags=("overlay", "crop"))
+        for color, dash in (("#ffffff", ()), ("#202124", (4, 3))):
+            self.canvas.create_rectangle(left, top, right, bottom, outline=color, dash=dash, tags=("overlay", "crop"))
+
+    def _cancel_crop(self):
+        self._crop_from = self._crop_to = None
+        if hasattr(self, "canvas"):
+            self.canvas.delete("crop")
+
+    def _crop_release(self):
+        start, end = self._crop_from, self._crop_to or self._crop_from
+        self._cancel_crop()
+        width, height = self.image.size
+        left, top, right, bottom = geo.norm_box(start, end)
+        box = (max(0, math.floor(left)), max(0, math.floor(top)), min(width, math.ceil(right)),
+               min(height, math.ceil(bottom)))
+        if box[2] - box[0] < MIN_DRAG or box[3] - box[1] < MIN_DRAG:
+            return
+        self._crop_box(box)
+        self.set_tool(self.last_draw_tool)
+
+    def _crop_box(self, box, mask=None):
+        """Chỉ giữ phần ảnh trong box. Hình vẽ dời theo (vẫn sửa được); chọn tự do: phần ngoài đường bao tô Màu 2."""
+        self._finish_text()
+        self._checkpoint()
+        left, top = box[:2]
+        if mask is None:
+            self._set_image(self.image.crop(box), [shifted(s, -left, -top) for s in self.shapes])
+            return
+        flat = self._flat().crop(box)
+        image = Image.new("RGB", flat.size, ImageColor.getrgb(self.color2)[:3])
+        image.paste(flat, (0, 0), mask)
+        self._set_image(image, [])
+
+    def crop(self):
+        """Nút Cắt: có vùng chọn thì chỉ giữ vùng chọn; chưa có thì chuyển sang kéo khung cắt."""
+        if self.closed:
+            return
+        sel = self.sel
+        if sel is None:
+            self.set_tool("crop")
+            return
+        self._drop_selection()
+        width, height = self.image.size
+        left, top, right, bottom = sel["box"]
+        box = (max(0, left), max(0, top), min(width, right), min(height, bottom))
+        if box[2] - box[0] < 1 or box[3] - box[1] < 1:
+            return
+        alpha = sel["float"].getchannel("A") if sel["float"] is not None else sel["mask"]
+        if alpha is not None:
+            alpha = alpha.crop((box[0] - left, box[1] - top, box[2] - left, box[3] - top))
+            if alpha.getextrema()[0] == 255:
+                alpha = None
+        self._crop_box(box, alpha)
+
+    def transform(self, op):
+        """Xoay / lật cả ảnh (hình vẽ gộp vào ảnh), hoặc chỉ vùng chọn nếu đang có."""
+        if self.closed:
+            return
+        self._finish_text()
+        self._finish_pending()
+        if self.sel is not None:
+            if self.sel["float"] is None:
+                self._lift()
+            sel = self.sel
+            piece = sel["float"].transpose(op)
+            left, top, right, bottom = sel["box"]
+            nl, nt = round((left + right - piece.width) / 2), round((top + bottom - piece.height) / 2)
+            sel.update(float=piece, box=(nl, nt, nl + piece.width, nt + piece.height), mask=None, path=None)
+            self._draw_sel()
+            return
+        self._checkpoint()
+        self._set_image(self._flat().transpose(op), [])
+
+    def resize_image(self, width, height):
+        self._finish_text()
+        self._finish_pending()
+        self._drop_selection()
+        width, height = max(1, min(MAX_SIDE, int(width))), max(1, min(MAX_SIDE, int(height)))
+        if (width, height) == self.image.size:
+            return
+        self._checkpoint()
+        self._set_image(self._flat().resize((width, height), Image.Resampling.LANCZOS), [])
+
+    def resize_dialog(self):
+        """Hộp đổi cỡ ảnh: theo phần trăm hoặc điểm ảnh, giữ tỉ lệ."""
+        if self.closed:
+            return
+        self._finish_text()
+        self._finish_pending()
+        self._hide_tip()
+        w0, h0 = self.image.size
+        dlg = tk.Toplevel(self.win)
+        dlg.title("Đổi cỡ ảnh")
+        dlg.configure(bg=BAR_BG, padx=16, pady=12)
+        dlg.resizable(False, False)
+        dlg.attributes("-topmost", True)
+        dlg.transient(self.win)
+        style = {"bg": BAR_BG, "fg": BAR_FG, "font": (UI_FONT, 10)}
+        check = dict(style, selectcolor=FIELD_BG, activebackground=BAR_BG, activeforeground=BAR_FG)
+        mode, keep = tk.StringVar(master=dlg, value="percent"), tk.BooleanVar(master=dlg, value=True)
+        wv, hv = tk.StringVar(master=dlg, value="100"), tk.StringVar(master=dlg, value="100")
+        busy = [False]
+        tk.Label(dlg, text=f"Cỡ hiện tại: {w0} x {h0} điểm ảnh", **style).grid(row=0, column=0, columnspan=4,
+                                                                               sticky="w", pady=(0, 8))
+
+        def to_mode():
+            busy[0] = True
+            if mode.get() == "percent":
+                wv.set("100"), hv.set("100")
+            else:
+                wv.set(str(w0)), hv.set(str(h0))
+            busy[0] = False
+
+        tk.Radiobutton(dlg, text="Phần trăm", variable=mode, value="percent", command=to_mode, **check).grid(
+            row=1, column=0, columnspan=2, sticky="w")
+        tk.Radiobutton(dlg, text="Điểm ảnh", variable=mode, value="pixels", command=to_mode, **check).grid(
+            row=1, column=2, columnspan=2, sticky="w")
+        entries = []
+        for col, (label, var) in enumerate((("Ngang", wv), ("Dọc", hv))):
+            tk.Label(dlg, text=label, **style).grid(row=2, column=col * 2, sticky="w", pady=6)
+            entry = tk.Entry(dlg, textvariable=var, width=8, bg=FIELD_BG, fg=BAR_FG, insertbackground=BAR_FG,
+                             relief="flat", font=(UI_FONT, 10))
+            entry.grid(row=2, column=col * 2 + 1, sticky="w", padx=(6, 14))
+            entries.append(entry)
+        tk.Checkbutton(dlg, text="Giữ tỉ lệ", variable=keep, **check).grid(row=3, column=0, columnspan=4, sticky="w")
+
+        def number(var):
+            try:
+                return float(var.get().replace(",", "."))
+            except ValueError:
+                return None
+
+        def follow(source, target, ratio):
+            if busy[0] or not keep.get():
+                return
+            value = number(source)
+            if value is None:
+                return
+            busy[0] = True
+            target.set(str(round(value * ratio)) if mode.get() == "pixels" else f"{value:g}")
+            busy[0] = False
+
+        wv.trace_add("write", lambda *a: follow(wv, hv, h0 / w0))
+        hv.trace_add("write", lambda *a: follow(hv, wv, w0 / h0))
+        result = []
+
+        def ok(_=None):
+            w, h = number(wv), number(hv)
+            if not w or not h or w <= 0 or h <= 0:
+                return
+            if mode.get() == "percent":
+                w, h = w0 * w / 100, h0 * h / 100
+            result.append((round(w), round(h)))
+            dlg.destroy()
+
+        buttons = tk.Frame(dlg, bg=BAR_BG)
+        buttons.grid(row=4, column=0, columnspan=4, sticky="e", pady=(12, 0))
+        tk.Button(buttons, text="Đồng ý", command=ok, bg=COPY_BG, fg="#ffffff", relief="flat", padx=14,
+                  activebackground=COPY_HOVER, activeforeground="#ffffff", font=(UI_FONT, 10)).pack(side="left")
+        tk.Button(buttons, text="Hủy", command=dlg.destroy, bg=FIELD_BG, fg=BAR_FG, relief="flat", padx=14,
+                  activebackground=HOVER_BG, activeforeground=BAR_FG, font=(UI_FONT, 10)).pack(side="left", padx=(8, 0))
+        dlg.bind("<Return>", ok)
+        dlg.bind("<Escape>", lambda e: dlg.destroy())
+        dlg.update_idletasks()
+        dlg.geometry(f"+{self.bar_pos[0] + 60}+{self.bar_pos[1] + round(RIB * self.u)}")
+        entries[0].focus_set()
+        entries[0].select_range(0, "end")
+        dlg.grab_set()
+        self.win.wait_window(dlg)
+        if result and not self.closed:
+            self.resize_image(*result[0])
+        self._refocus()
+
+    # ---------- đổ màu, hút màu ----------
+    def _fill_at(self, event):
+        x, y = self._pixel(event)
+        region = flood_region(self._flat(), (x, y))
+        box = region.getbbox()
+        if not box:
+            return
+        patch = Image.new("RGBA", (box[2] - box[0], box[3] - box[1]), ImageColor.getrgb(self.color)[:3] + (255,))
+        patch.putalpha(region.crop(box))
+        self._add_shape(Shape("fill", self.color, 0, [(box[0], box[1])], patch=patch))
+
+    def _pick_at(self, event):
+        color = "#%02x%02x%02x" % self._flat().getpixel(self._pixel(event))[:3]
+        self.pick_palette(color)
+        self.set_tool(self.last_draw_tool)
+
     # ---------- viết chữ ----------
     def _text_press(self, event):
         """Công cụ chữ: bấm vào chữ đã viết thì sửa chữ đó (kéo để dời); bấm chỗ trống thì viết chữ mới."""
-        entry = self.text_entry_at(event.x, event.y)
+        x, y = self._cpos(event)
+        entry = self.text_entry_at(x, y)
         if entry is None or entry is not self.editing:
             self._finish_text()
             if entry is None:
-                self._new_text(event)
+                self._new_text(x, y)
                 return
             self._begin_edit(entry)
-        self._text_drag = [event.x, event.y, entry[0].points[0], False]
-        self.canvas.configure(cursor=MOVE_CURSOR)
+        self._text_drag = [x, y, entry[0].points[0], False]
+        self._apply_cursor(MOVE_CURSOR)
 
-    def _double(self, event):
-        """Bấm đúp vào chữ khi đang cầm công cụ vẽ khác: chuyển sang sửa chữ đó."""
-        if self.tool not in ("eraser", "move", "text") and self.text_entry_at(event.x, event.y):
-            for item in self.current_items:  # lần bấm đầu của cú đúp có thể đã bắt đầu một hình
-                self.canvas.delete(item)
-            self.current, self.current_items = None, []
-            self.set_tool("text")
-        self._press(event)
-
-    def _new_text(self, event):
+    def _new_text(self, cx, cy):
         s, (width, height) = self.scale, self.image.size
-        x, y = min(max(event.x / s, 0), width), min(max(event.y / s, 0), height)
+        x, y = min(max(cx / s, 0), width), min(max(cy / s, 0), height)
         shape = Shape("text", self.color, 0, [(x, y)], style=dict(self.text_style, u=self.u))
         lay = text_layout(shape, self.image.size)
         shape.points[0] = (x - lay.pad, y - lay.pad - lay.line_h / 2)  # con trỏ nằm đúng chỗ bấm
@@ -1228,11 +2536,12 @@ class Editor:
         self._update_bar()
 
     def _begin_edit(self, entry):
-        shape = entry[0]
-        self.editing, self.edit_before, self.caret = entry, copy.deepcopy(shape), len(shape.text)
+        before = entry[0]
+        entry[0] = copy.deepcopy(before)  # sửa trên bản sao: bản cũ nằm nguyên trong lịch sử hoàn tác
+        self.editing, self.edit_before, self.caret = entry, before, len(before.text)
         # thanh công cụ hiện đúng định dạng của chữ đang sửa (như Word)
-        self.text_style.update({k: v for k, v in shape.style.items() if k in DEFAULT_TEXT_STYLE})
-        self.color = shape.color
+        self.text_style.update({k: v for k, v in before.style.items() if k in DEFAULT_TEXT_STYLE})
+        self.color = before.color
         if self.tool != "text":
             self.set_tool("text")
         self._render_text(entry)
@@ -1248,22 +2557,20 @@ class Editor:
         self._delete_items(self._edit_items)
         self._edit_items = []
         shape, before, self.edit_before = entry[0], self.edit_before, None
+        present = any(e is entry for e in self.entries)
+        state = (self.image, tuple(before if e is entry else e[0] for e in self.entries
+                                   if not (e is entry and before is None)))
         if not shape.text.strip():
-            if entry in self.entries:
-                index = self.entries.index(entry)
+            if present:
                 self._delete_items(entry[1])
                 entry[1] = []
-                del self.entries[index]
+                self.entries = [e for e in self.entries if e is not entry]
                 if before is not None:  # xóa hết chữ của một chữ cũ: như tẩy nó (hoàn tác được)
-                    entry[0] = before
-                    self.history.append(("erase", index, entry))
-                    self.copied = False
-        elif before is None:
-            self.history.append(("add", entry))
-            self.copied = False
-        elif before != shape:
-            self.history.append(("edit", entry, before))
-            self.copied = False
+                    self._checkpoint(state)
+        elif before is None or before != shape:
+            self._checkpoint(state)
+        else:  # không đổi gì: giữ đúng hình cũ (lịch sử hoàn tác nhận ra nó)
+            entry[0] = before
         if not self.closed:
             self._update_bar()
 
@@ -1271,7 +2578,8 @@ class Editor:
         drag = self._text_drag
         if self.editing is None:
             return
-        dx, dy = event.x - drag[0], event.y - drag[1]
+        x, y = self._cpos(event)
+        dx, dy = x - drag[0], y - drag[1]
         if not drag[3] and math.hypot(dx, dy) < MIN_DRAG:
             return
         drag[3] = True
@@ -1285,23 +2593,9 @@ class Editor:
         """Vẽ (lại) khối chữ lên canvas, giữ nguyên lớp; chữ đang gõ có khung nét đứt và con trỏ."""
         if self.closed:
             return
-        shape, s = entry[0], self.scale
-        lay = text_layout(shape, self.image.size)
-        sprite = text_sprite(shape, lay)
-        if s < 1:
-            sprite = sprite.resize((max(1, round(sprite.width * s)), max(1, round(sprite.height * s))),
-                                   Image.Resampling.LANCZOS)
-        photo = ImageTk.PhotoImage(sprite, master=self.win)
-        x, y = lay.x * s, lay.y * s
-        if entry[1]:
-            item = entry[1][0]
-            self.canvas.itemconfigure(item, image=photo)
-            self.canvas.coords(item, x, y)
-        else:
-            item = self.canvas.create_image(x, y, image=photo, anchor="nw")
-            entry[1] = [item]
-        self._photos[item] = photo
+        self._render_entry(entry)
         if entry is self.editing:
+            lay = text_layout(entry[0], self.image.size)
             self._text_lay = lay
             self._draw_edit_box(lay)
             self._draw_bar()  # cỡ Tự động có thể vừa đổi
@@ -1320,9 +2614,10 @@ class Editor:
         cx, cy = self._caret_xy(lay)
         w = max(1, round(max(lay.px / 16, u) * s))
         self._edit_items = [
-            c.create_rectangle(*box, outline="#ffffff", width=1),
-            c.create_rectangle(*box, outline="#202124", width=1, dash=(4, 3)),
-            c.create_line(cx * s, cy * s, cx * s, (cy + lay.line_h) * s, fill=self.editing[0].color, width=w),
+            c.create_rectangle(*box, outline="#ffffff", width=1, tags="overlay"),
+            c.create_rectangle(*box, outline="#202124", width=1, dash=(4, 3), tags="overlay"),
+            c.create_line(cx * s, cy * s, cx * s, (cy + lay.line_h) * s, fill=self.editing[0].color, width=w,
+                          tags="overlay"),
         ]
         self._caret_on = True
         self._later("caret", 530, self._blink)
@@ -1335,7 +2630,7 @@ class Editor:
         self._later("caret", 530, self._blink)
 
     def _caret_at(self, x, y):
-        """Đặt con trỏ chữ tại điểm (x, y) trên canvas."""
+        """Đặt con trỏ chữ tại điểm (x, y) trên ảnh hiển thị."""
         lay = self._text_lay or text_layout(self.editing[0], self.image.size)
         x, y = x / self.scale - lay.x - lay.pad, y / self.scale - lay.y - lay.pad
         row = min(max(int(y // lay.line_h), 0), len(lay.lines) - 1)
@@ -1394,6 +2689,13 @@ class Editor:
         return "break"
 
     # ---------- chép / lưu / đóng ----------
+    def _settle(self):
+        """Chốt mọi thứ đang dở (chữ, đường cong, đa giác, vùng chọn) trước khi chép / lưu."""
+        self._finish_text()
+        self._finish_pending()
+        self._cancel_crop()
+        self._drop_selection()
+
     def result(self):
         return render(self.image, self.shapes)
 
@@ -1410,9 +2712,9 @@ class Editor:
                 self.win.focus_force()
 
     def copy(self):
-        if self.current is not None or self.closed:
+        if self._dragging or self.closed:
             return
-        self._finish_text()
+        self._settle()
         if not copy_image(self.result(), self.win.winfo_id()):
             self._dialog(lambda: messagebox.showwarning(
                 "Chưa chép được ảnh", "Clipboard đang bị phần mềm khác giữ. Hãy thử nhấn Ctrl+C lại.",
@@ -1424,9 +2726,9 @@ class Editor:
         self.close()
 
     def save(self):
-        if self.current is not None or self.closed:
+        if self._dragging or self.closed:
             return
-        self._finish_text()
+        self._settle()
         path = self._dialog(lambda: filedialog.asksaveasfilename(
             parent=self.win, title="Lưu ảnh", defaultextension=".png",
             initialfile=time.strftime("Anh chup %Y-%m-%d %H-%M-%S.png"),
@@ -1448,10 +2750,18 @@ class Editor:
         if self.editing is not None:  # đang gõ chữ: Esc là xong chữ đó
             self._finish_text()
             return
-        if self.current is not None:  # đang kéo dở: bỏ hình đó
-            for item in self.current_items:
-                self.canvas.delete(item)
-            self.current, self.current_items = None, []
+        if self.current is not None:  # đang kéo dở: bỏ hình đó; đường cong / đa giác đang chờ: chốt
+            if self._down:
+                self._down = False
+                self._cancel_current()
+            else:
+                self._finish_pending()
+            return
+        if self._crop_from is not None:
+            self._cancel_crop()
+            return
+        if self.sel is not None:
+            self._drop_selection()
             return
         self.close(ask=False)  # Esc: thoát ngay, không hỏi
 
@@ -1470,6 +2780,8 @@ class Editor:
         if self._tip is not None:
             self._tip.destroy()
         self._photos.clear()
+        self._sprites.clear()
+        self._icons.clear()
         self.win.destroy()
 
 
