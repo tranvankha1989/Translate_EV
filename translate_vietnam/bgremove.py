@@ -1,9 +1,10 @@
 """Tách nền ảnh chụp màn hình bằng Pillow (nhanh, gọn, không cần thư viện ngoài).
 
-Hỗ trợ hai chế độ:
-- "edge": tách nền từ mép ảnh (giữ nguyên vùng cùng màu nằm khép kín bên trong vật thể — hợp với ảnh vật thể,
-  logo đặc, giao diện, sticker).
-- "all": xóa toàn bộ điểm ảnh trùng màu nền kể cả lỗ trống bên trong (hợp với tranh nét, chữ ký, chữ, icon).
+Hỗ trợ các chế độ:
+- "smart" (mặc định): tách nền từ 4 mép ảnh ĐỒNG THỜI tự xóa các lỗ trống trùng màu nền nằm khép kín
+  bên trong vật thể (như rãnh lưỡi dao, lỗ chữ O/A/B, khe giữa các nét vẽ) mà vẫn giữ nguyên bề mặt vật thể.
+- "edge": chỉ tách nền từ mép ảnh (giữ nguyên mọi vùng cùng màu nằm khép kín bên trong — hợp với sticker).
+- "all": xóa mọi điểm ảnh trong ngưỡng màu nền trên toàn ảnh.
 - erase_region_at: xóa một vùng liền màu bất kỳ tại vị trí bấm chuột (cây đũa xóa nền).
 
 Cạnh tiếp giáp được làm mịn alpha tự động theo độ tương phản và khử ám màu nền (color decontamination)
@@ -18,7 +19,7 @@ TOLERANCES = (("low", "Nhẹ (nền phẳng, sắc nét)", 18),
               ("medium", "Vừa (mặc định)", 36),
               ("high", "Mạnh (nền hơi loang / ảnh nén)", 60))
 DEFAULT_TOLERANCE = 36
-DEFAULT_MODE = "edge"
+DEFAULT_MODE = "smart"
 
 _CHECK_LIGHT = (255, 255, 255)
 _CHECK_DARK = (216, 220, 224)
@@ -171,8 +172,9 @@ def _soft_alpha_table(lo, hi):
 def remove_background(image, mode=DEFAULT_MODE, tolerance=DEFAULT_TOLERANCE, bg_color=None, flood_fn=None):
     """Tách nền ảnh -> (ảnh RGBA đã xóa nền, màu nền đã dùng).
 
-    - mode="edge": loang từ 4 mép ảnh (bao gồm các vùng đã trong suốt sẵn), giữ nguyên phần khép kín bên trong.
-    - mode="all": xóa mọi điểm trùng màu nền trên toàn ảnh (cả lỗ trống bên trong nét vẽ / chữ).
+    - mode="smart" (mặc định): loang nền từ 4 mép ảnh và xóa luôn các lỗ trống trùng màu nền bên trong vật thể.
+    - mode="edge": chỉ loang từ 4 mép ảnh, giữ nguyên phần khép kín bên trong.
+    - mode="all": xóa mọi điểm trong ngưỡng màu nền trên toàn ảnh.
     """
     rgba = image.convert("RGBA")
     orig_alpha = rgba.getchannel("A")
@@ -190,10 +192,17 @@ def remove_background(image, mode=DEFAULT_MODE, tolerance=DEFAULT_TOLERANCE, bg_
         already_clear = orig_alpha.point(lambda v: 255 if v == 0 else 0)
         allowed = ImageChops.lighter(allowed, already_clear)
 
-    if mode == "edge":
+    if mode in ("edge", "smart"):
         padded = Image.new("L", (width + 2, height + 2), 255)
         padded.paste(allowed, (1, 1))
-        bg_mask = _flood_mask(padded, (0, 0), flood_fn=flood_fn).crop((1, 1, width + 1, height + 1))
+        outer = _flood_mask(padded, (0, 0), flood_fn=flood_fn).crop((1, 1, width + 1, height + 1))
+        if mode == "smart":
+            hole_tol = max(12, min(tol, round(tol * 0.7)))
+            hole_core = dist.point(lambda v: 255 if v <= hole_tol else 0)
+            holes = ImageChops.darker(hole_core.filter(ImageFilter.MaxFilter(3)), allowed)
+            bg_mask = ImageChops.lighter(outer, holes)
+        else:
+            bg_mask = outer
     else:
         bg_mask = allowed
 
@@ -203,13 +212,11 @@ def remove_background(image, mode=DEFAULT_MODE, tolerance=DEFAULT_TOLERANCE, bg_
     hi = max(tol + 12, min(195, round(fg_dist * 0.85)))
     soft = dist.point(_soft_alpha_table(lo, hi))
 
-    if mode == "edge":
-        rim = ImageChops.subtract(bg_mask.filter(ImageFilter.MaxFilter(5)), bg_mask)
-        alpha = Image.new("L", (width, height), 255)
-        alpha.paste(0, mask=bg_mask)
-        alpha.paste(soft, mask=rim)
-    else:
-        alpha = soft
+    # Chỉ làm mịn alpha trên vành biên 2px quanh vùng nền (giữ nguyên phần thân vật thể đặc 100%)
+    rim = ImageChops.subtract(bg_mask.filter(ImageFilter.MaxFilter(5)), bg_mask)
+    alpha = Image.new("L", (width, height), 255)
+    alpha.paste(0, mask=bg_mask)
+    alpha.paste(soft, mask=rim)
 
     alpha = ImageChops.darker(alpha, orig_alpha)
     return _decontaminate(rgb, alpha, bg_color), bg_color

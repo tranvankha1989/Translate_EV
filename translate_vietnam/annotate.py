@@ -47,8 +47,8 @@ TOOL_TIPS = {
     "picker": "Hút màu (I): bấm vào ảnh để lấy màu đó",
     "zoom": "Kính lúp (Z): bấm để phóng to, chuột phải để thu nhỏ; Ctrl + lăn chuột, Ctrl+0: vừa khung",
 }
-BG_MODES = (("edge", "Tách nền ngoài (giữ phần bên trong)"),
-            ("all", "Xóa toàn bộ màu nền (tranh nét, chữ ký, chữ)"))
+BG_MODES = (("smart", "Tách nền tự động (xóa cả lỗ trống bên trong)"),
+            ("edge", "Chỉ tách nền ngoài (giữ phần bên trong)"))
 BRUSHES = (("pen", "Cọ tròn"), ("marker", "Bút dạ quang"), ("calligraphy", "Bút thư pháp"),
            ("airbrush", "Bình phun sơn"))
 BRUSH_NAMES = dict(BRUSHES)
@@ -1480,8 +1480,8 @@ class Editor:
                 menu.add_command(label="  " + label, command=lambda o=op: self.transform(o))
         elif which == "removebg":
             var.set("bg_wand" if self.tool == "bg_wand" else self.bg_mode)
-            choice(BG_MODES[0][1], "edge", lambda: self.remove_bg("edge"), image("removebg"))
-            choice(BG_MODES[1][1], "all", lambda: self.remove_bg("all"), image("removebg"))
+            choice(BG_MODES[0][1], "smart", lambda: self.remove_bg("smart"), image("removebg"))
+            choice(BG_MODES[1][1], "edge", lambda: self.remove_bg("edge"), image("removebg"))
             choice("Chấm xóa từng vùng nền (bấm chuột)", "bg_wand", lambda: self.set_tool("bg_wand"), image("bg_wand"))
             menu.add_separator()
             tol_var = tk.IntVar(master=menu, value=self.bg_tolerance)

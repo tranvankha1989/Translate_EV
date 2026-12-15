@@ -23,6 +23,21 @@ def drag(ed, a, b, state=0):
 
 
 class BgRemoveCoreTests(unittest.TestCase):
+    def test_smart_mode_removes_outer_bg_and_enclosed_holes_while_keeping_metal_solid(self):
+        # Mô phỏng lưỡi dao kim loại xám (kèm mép vát sáng) có rãnh trắng khép kín ở giữa
+        img = Image.new("RGB", (200, 120), "white")
+        draw = ImageDraw.Draw(img)
+        draw.rectangle((20, 15, 180, 105), fill=(189, 190, 195))
+        draw.rectangle((20, 15, 180, 20), fill=(205, 204, 202))  # mép vát kim loại sáng
+        draw.rectangle((60, 45, 140, 75), fill="white")  # lỗ rãnh trắng khép kín bên trong
+        out, bg = bgremove.remove_background(img, mode="smart", tolerance=36, flood_fn=annotate._gdi_flood)
+        self.assertEqual(bg, (255, 255, 255))
+        self.assertEqual(out.mode, "RGBA")
+        self.assertEqual(out.getpixel((5, 5))[3], 0)  # nền ngoài trong suốt
+        self.assertEqual(out.getpixel((100, 60))[3], 0)  # lỗ rãnh bên trong cũng tự xóa trong suốt
+        self.assertEqual(out.getpixel((100, 30))[3], 255)  # thân kim loại đặc 100%
+        self.assertEqual(out.getpixel((100, 18))[3], 255)  # mép vát sáng đặc 100%
+
     def test_edge_mode_removes_outer_bg_and_keeps_enclosed_white(self):
         img = Image.new("RGB", (140, 140), "white")
         draw = ImageDraw.Draw(img)
@@ -107,21 +122,25 @@ class EditorBgRemoveTests(unittest.TestCase):
         for name in ("removebg", "bg_wand", "trim"):
             self.assertEqual(annotate.icon_image(name, "#ffffff", 24).size, (24, 24), name)
 
-    def test_one_click_remove_bg_then_all_mode_then_undo(self):
+    def test_one_click_remove_bg_smart_default_and_edge_mode_and_undo(self):
         ed = self.ed
-        ed.remove_bg()  # mặc định: tách nền ngoài
+        ed.remove_bg()  # mặc định "smart": xóa cả nền ngoài lẫn lỗ trống trắng bên trong
         self.assertEqual(ed.image.mode, "RGBA")
         self.assertEqual(ed.image.getpixel((5, 5))[3], 0)
-        self.assertEqual(ed.image.getpixel((120, 80))[3], 255)  # ruột trắng còn nguyên
-
-        # Chuyển sang xóa toàn bộ màu nền dù viền ảnh hiện tại đã trong suốt (nhớ màu nền gốc)
-        ed.remove_bg("all")
-        self.assertEqual(ed.image.getpixel((120, 80))[3], 0)
+        self.assertEqual(ed.image.getpixel((120, 80))[3], 0)  # lỗ trắng bên trong tự xóa
         self.assertEqual(ed.image.getpixel((120, 33))[3], 255)  # nét viền vẫn còn
 
-        # Hoàn tác 2 lần về ảnh gốc RGB
         ed.undo()
+        self.assertEqual(ed.image.mode, "RGB")
+        self.assertTrue(ed.copied)
+
+        # Chế độ "edge": chỉ xóa nền ngoài, giữ nguyên ruột trắng; sau đó chuyển sang "smart" vẫn nhớ màu nền gốc
+        ed.remove_bg("edge")
+        self.assertEqual(ed.image.getpixel((5, 5))[3], 0)
         self.assertEqual(ed.image.getpixel((120, 80))[3], 255)
+        ed.remove_bg("smart")
+        self.assertEqual(ed.image.getpixel((120, 80))[3], 0)
+        ed.undo()
         ed.undo()
         self.assertEqual(ed.image.mode, "RGB")
         self.assertTrue(ed.copied)
