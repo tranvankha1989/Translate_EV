@@ -40,6 +40,7 @@ TOOL_TIPS = {
     "removebg": "Tách nền (B): tự động xóa nền và mở thanh chọn thêm nền cần xóa",
     "bg_color": "Chọn nền xóa: bấm vào màu nền trên ảnh để xóa toàn bộ màu đó (xóa được nhiều nền)",
     "bg_wand": "Xóa 1 vùng: bấm vào vùng nền cần xóa để chỉ xóa mảng liền màu tại đó",
+    "bg_eraser": "Tẩy nền bằng cọ: kéo chuột trực tiếp lên mảng nền sót để xóa thành trong suốt (chỉnh cỡ ở Cỡ nét)",
     "pencil": "Bút chì (N)",
     "fill": "Đổ màu (F): bấm vào vùng cần tô bằng Màu 1",
     "text": "Viết chữ (T): bấm vào ảnh rồi gõ; bấm vào chữ đã viết để sửa, kéo để dời",
@@ -111,7 +112,7 @@ TEXT_STYLE_KEYS = ("bold", "italic", "underline", "strike", "bg")
 DEFAULT_TEXT_STYLE = {"font": "Segoe UI", "auto": True, "pt": 18, "bold": True, "italic": False,
                       "underline": False, "strike": False, "bg": False}
 TEXT_HINT = "Enter: xuống dòng  ·  Esc: xong"
-BG_HINT = "Bấm vào từng nền cần xóa · Ctrl+Z: hoàn tác · Esc: xong"
+BG_HINT = "Bấm chọn nền / kéo tẩy · Ctrl+Z: hoàn tác · Esc: xong"
 
 # Biểu tượng của Windows (Segoe Fluent Icons trên Windows 11, Segoe MDL2 Assets trên Windows 10)
 _ICON_FILES = ("SegoeIcons.ttf", "segmdl2.ttf")
@@ -920,6 +921,7 @@ class Editor:
         self.sel = None  # vùng chọn: box, mask, path (chọn tự do), float (điểm ảnh đã nhấc lên)
         self._sel_drag = self._sel_new = None
         self._crop_from = self._crop_to = None
+        self._bg_erase_pts = None
         self.border = max(1, round(self.u))
         # chữ
         self.fonts = available_fonts() or list(TEXT_FONTS)
@@ -1124,8 +1126,8 @@ class Editor:
 
     @property
     def bg_row(self):
-        """Hàng công cụ tách nền (chọn thêm màu nền / vùng nền, chỉnh độ nhạy, cắt sát viền)."""
-        return self.tool in ("bg_color", "bg_wand")
+        """Hàng công cụ tách nền (chọn thêm màu nền / vùng nền, tẩy nền, chỉnh độ nhạy, cắt sát viền)."""
+        return self.tool in ("bg_color", "bg_wand", "bg_eraser")
 
     def _bar_dims(self, layout):
         """Cỡ thanh công cụ: rộng ít nhất bằng các nút (và bằng vùng ảnh), cao một dải (thêm hàng chữ nếu cần)."""
@@ -1264,11 +1266,12 @@ class Editor:
                 add(key, x, w, y0, y0 + BAR_H, tip, action)
                 x += (w + 4) * u
 
-            bg_item(("bg_auto",), 96, "Tự động xóa nền viền ngoài và lỗ trống bên trong (B)", self.remove_bg)
+            bg_item(("bg_auto",), 90, "Tự động xóa nền viền ngoài và lỗ trống bên trong (B)", self.remove_bg)
             x += 4 * u
-            bg_item(("bg_tool", "bg_color"), 108, TOOL_TIPS["bg_color"], lambda: self.set_tool("bg_color"))
-            bg_item(("bg_tool", "bg_wand"), 96, TOOL_TIPS["bg_wand"], lambda: self.set_tool("bg_wand"))
-            x += 6 * u
+            bg_item(("bg_tool", "bg_color"), 104, TOOL_TIPS["bg_color"], lambda: self.set_tool("bg_color"))
+            bg_item(("bg_tool", "bg_wand"), 90, TOOL_TIPS["bg_wand"], lambda: self.set_tool("bg_wand"))
+            bg_item(("bg_tool", "bg_eraser"), 80, TOOL_TIPS["bg_eraser"], lambda: self.set_tool("bg_eraser"))
+            x += 4 * u
             lbl_w = self.field_font.measure("Độ nhạy") / u + 4
             items.append({"key": ("bg_tol_label",), "x0": x, "x1": x + lbl_w * u, "y0": y0 * u,
                           "y1": (y0 + BAR_H) * u, "tip": "", "action": None})
@@ -1373,7 +1376,8 @@ class Editor:
                 selected = self.bg_row
                 self._cell_bg(item, selected, hover)
                 fg = ACCENT_FG if selected else BAR_FG
-                self._put_icon("bg_wand" if self.tool == "bg_wand" else "removebg", fg, 26, cx, cy)
+                icon = {"bg_wand": "bg_wand", "bg_eraser": "eraser"}.get(self.tool, "removebg")
+                self._put_icon(icon, fg, 26, cx, cy)
             elif kind in ("bg_auto", "bg_trim"):
                 enabled = kind != "bg_trim" or bgremove.has_transparency(self.image)
                 top, bottom = y0 + 8 * u, y1 - 8 * u
@@ -1387,8 +1391,8 @@ class Editor:
                 bg = SELECTED_BG if selected else (HOVER_BG if hover else FIELD_BG)
                 _round_rect(c, x0, top, x1, bottom, 5 * u, fill=bg, outline=ACCENT_FG if selected else BAR_EDGE)
                 fg = ACCENT_FG if selected else BAR_FG
-                icon = "picker" if key[1] == "bg_color" else "bg_wand"
-                label = "Chọn nền xóa" if key[1] == "bg_color" else "Xóa 1 vùng"
+                icon = {"bg_color": "picker", "bg_wand": "bg_wand", "bg_eraser": "eraser"}[key[1]]
+                label = {"bg_color": "Chọn nền xóa", "bg_wand": "Xóa 1 vùng", "bg_eraser": "Tẩy nền"}[key[1]]
                 self._put_icon(icon, fg, 14, x0 + 13 * u, cy)
                 c.create_text(x0 + 24 * u, cy, text=label, font=self.field_font, fill=fg, anchor="w")
             elif kind == "bg_tol_label":
@@ -1558,13 +1562,14 @@ class Editor:
                 menu.add_radiobutton(label=f"  {value} — {label}", variable=tol_var, value=value,
                                      command=lambda v=value: self.set_bg_tolerance(v))
         elif which == "removebg":
-            var.set(self.tool if self.tool in ("bg_color", "bg_wand") else self.bg_mode)
+            var.set(self.tool if self.tool in ("bg_color", "bg_wand", "bg_eraser") else self.bg_mode)
             choice(BG_MODES[0][1], "smart", lambda: self.remove_bg("smart"), image("removebg"))
             choice(BG_MODES[1][1], "edge", lambda: self.remove_bg("edge"), image("removebg"))
             menu.add_separator()
             choice("Chọn màu nền để xóa (xóa nhiều nền)", "bg_color", lambda: self.set_tool("bg_color"),
                    image("picker"))
             choice("Chấm xóa từng vùng nền (chỉ 1 vùng)", "bg_wand", lambda: self.set_tool("bg_wand"), image("bg_wand"))
+            choice("Tẩy nền bằng cọ (kéo chuột)", "bg_eraser", lambda: self.set_tool("bg_eraser"), image("eraser"))
             menu.add_separator()
             tol_var = tk.IntVar(master=menu, value=self.bg_tolerance)
             for _key, label, value in bgremove.TOLERANCES:
@@ -1683,6 +1688,7 @@ class Editor:
         if kind != "select":
             self._drop_selection()
         self._cancel_crop()
+        self._cancel_bg_erase()
         if kind in DRAW_TOOLS:
             self.last_draw_tool = kind
         if kind in BRUSH_NAMES:
@@ -1698,7 +1704,7 @@ class Editor:
             return
         cursor = cursor or {"eraser": ERASER_CURSOR, "move": MOVE_CURSOR, "text": TEXT_CURSOR,
                             "picker": "tcross", "bg_color": "tcross", "bg_wand": "tcross",
-                            "zoom": "sizing"}.get(self.tool, self.draw_cursor)
+                            "bg_eraser": ERASER_CURSOR, "zoom": "sizing"}.get(self.tool, self.draw_cursor)
         try:
             self.canvas.configure(cursor=cursor)
         except tk.TclError:
@@ -1710,7 +1716,7 @@ class Editor:
         if self.editing is not None:
             self.editing[0].color = color
             self._render_text(self.editing)
-        if self.tool in ("eraser", "move", "bg_color", "bg_wand"):
+        if self.tool in ("eraser", "move", "bg_color", "bg_wand", "bg_eraser"):
             self.set_tool(self.last_draw_tool)
         self._draw_bar()
 
@@ -1912,6 +1918,10 @@ class Editor:
             self._crop_from = self._to_image(event, 0)
             self._draw_crop(self._crop_from)
             return
+        if tool == "bg_eraser":
+            self._bg_erase_pts = [self._to_image(event, 0)]
+            self._draw_bg_erase_preview()
+            return
         if tool in ("fill", "picker", "zoom", "bg_color", "bg_wand"):
             self._down = False
             {"fill": self._fill_at, "picker": self._pick_at, "bg_color": self._erase_bg_color_at,
@@ -1963,6 +1973,13 @@ class Editor:
         if self._crop_from is not None:
             self._draw_crop(self._to_image(event, 0))
             return
+        if self._bg_erase_pts is not None:
+            point = self._to_image(event, 0)
+            last = self._bg_erase_pts[-1]
+            if math.hypot(point[0] - last[0], point[1] - last[1]) * self.scale >= 1.5:
+                self._bg_erase_pts.append(point)
+                self._draw_bg_erase_preview()
+            return
         shape = self.current
         if shape is None:
             return
@@ -2003,6 +2020,9 @@ class Editor:
             return
         if self._crop_from is not None:
             self._crop_release()
+            return
+        if self._bg_erase_pts is not None:
+            self._bg_erase_release()
             return
         shape = self.current
         if shape is None:
@@ -2251,9 +2271,10 @@ class Editor:
     # ---------- hoàn tác / làm lại ----------
     @property
     def _dragging(self):
-        """Đang giữ chuột kéo một hình, tẩy, vùng chọn hay khung cắt."""
+        """Đang giữ chuột kéo một hình, tẩy, vùng chọn, khung cắt hay cọ tẩy nền."""
         return self._down and (self.current is not None or self.erasing or self._sel_drag is not None
-                               or self._sel_new is not None or self._crop_from is not None)
+                               or self._sel_new is not None or self._crop_from is not None
+                               or self._bg_erase_pts is not None)
 
     def _state(self):
         return self.image, tuple(self.shapes)
@@ -2747,6 +2768,43 @@ class Editor:
         self._checkpoint()
         self._set_image(out, [])
 
+    def _bg_eraser_radius(self):
+        """Bán kính cọ tẩy nền (tính theo điểm ảnh gốc, đổi được qua nút Cỡ nét)."""
+        return max(6.0, self.width_base * self.u * 2.2)
+
+    def _draw_bg_erase_preview(self):
+        self.canvas.delete("bg_erase")
+        pts = self._bg_erase_pts
+        if not pts:
+            return
+        s = self.scale
+        r = max(2.0, self._bg_eraser_radius() * s)
+        if len(pts) >= 2:
+            coords = [v for x, y in pts for v in (x * s, y * s)]
+            self.canvas.create_line(*coords, fill="#ffffff", width=r * 2, capstyle="round", joinstyle="round",
+                                    stipple="gray50", tags=("overlay", "bg_erase"))
+        cx, cy = pts[-1][0] * s, pts[-1][1] * s
+        self.canvas.create_oval(cx - r, cy - r, cx + r, cy + r, outline="#202124", width=1,
+                                tags=("overlay", "bg_erase"))
+
+    def _cancel_bg_erase(self):
+        self._bg_erase_pts = None
+        if hasattr(self, "canvas"):
+            self.canvas.delete("bg_erase")
+
+    def _bg_erase_release(self):
+        pts = self._bg_erase_pts
+        self._cancel_bg_erase()
+        if not pts or self.closed:
+            return
+        self._finish_text()
+        self._finish_pending()
+        self._drop_selection()
+        flat = self._flat()
+        out = bgremove.erase_brush_stroke(flat, pts, radius=self._bg_eraser_radius())
+        self._checkpoint()
+        self._set_image(out, [])
+
     def trim_transparent(self):
         """Cắt sát các viền trong suốt thừa quanh chủ thể sau khi tách nền."""
         if self.closed or self._dragging:
@@ -2960,6 +3018,7 @@ class Editor:
         self._finish_text()
         self._finish_pending()
         self._cancel_crop()
+        self._cancel_bg_erase()
         self._drop_selection()
 
     def result(self):

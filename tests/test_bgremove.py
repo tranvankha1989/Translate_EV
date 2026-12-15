@@ -38,6 +38,28 @@ class BgRemoveCoreTests(unittest.TestCase):
         self.assertEqual(out.getpixel((100, 30))[3], 255)  # thân kim loại đặc 100%
         self.assertEqual(out.getpixel((100, 18))[3], 255)  # mép vát sáng đặc 100%
 
+    def test_smart_mode_preserves_thin_dark_text_on_dark_bg_and_cleans_floating_debris(self):
+        # Cửa sổ sáng có chữ đen nằm trên nền tối có chữ rác trôi nổi xung quanh
+        img = Image.new("RGB", (400, 260), (30, 30, 30))
+        draw = ImageDraw.Draw(img)
+        draw.rectangle((80, 30, 320, 230), fill=(240, 240, 240))
+        draw.line([(110, 60), (260, 60)], fill=(15, 15, 15), width=2)  # nét chữ mảnh tối màu
+        draw.rectangle((10, 15, 45, 25), fill=(200, 180, 120))  # mẩu chữ rác bên ngoài
+        draw.rectangle((345, 100, 385, 112), fill=(100, 180, 255))  # mẩu link rác bên ngoài
+        out, bg = bgremove.remove_background(img, mode="smart", tolerance=36, flood_fn=annotate._gdi_flood)
+        self.assertEqual(bg, (30, 30, 30))
+        self.assertEqual(out.getpixel((5, 5))[3], 0)
+        self.assertEqual(out.getpixel((180, 60))[3], 255)  # nét chữ mảnh tối trong cửa sổ không bị đục
+        self.assertEqual(out.getpixel((25, 20))[3], 0)  # mẩu rác rời bên ngoài bị dọn sạch
+        self.assertEqual(out.getpixel((365, 106))[3], 0)
+
+    def test_erase_brush_stroke_makes_dragged_path_transparent(self):
+        img = Image.new("RGB", (120, 80), "#4488cc")
+        out = bgremove.erase_brush_stroke(img, [(20, 40), (100, 40)], radius=8)
+        self.assertEqual(out.mode, "RGBA")
+        self.assertEqual(out.getpixel((60, 40))[3], 0)
+        self.assertEqual(out.getpixel((60, 10))[3], 255)
+
     def test_edge_mode_removes_outer_bg_and_keeps_enclosed_white(self):
         img = Image.new("RGB", (140, 140), "white")
         draw = ImageDraw.Draw(img)
@@ -199,6 +221,14 @@ class EditorBgRemoveTests(unittest.TestCase):
         self.assertEqual(ed.bg_tolerance, tol0 + bgremove.TOLERANCE_STEP)
         ed.step_bg_tolerance(-bgremove.TOLERANCE_STEP)
         self.assertEqual(ed.bg_tolerance, tol0)
+
+        # Kéo cọ Tẩy nền xóa thủ công một mảng nền sót và hoàn tác được
+        ed.set_tool("bg_eraser")
+        self.assertTrue(ed.bg_row)
+        drag(ed, (80, 80), (160, 80))
+        self.assertEqual(ed.image.getpixel((120, 80))[3], 0)
+        ed.undo()
+        self.assertEqual(ed.image.getpixel((120, 80))[3], 255)
 
         # Esc lần 1 chỉ đóng thanh Tách nền (không đóng cửa sổ ảnh)
         ed._escape()
