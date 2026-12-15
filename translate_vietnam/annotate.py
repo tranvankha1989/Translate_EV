@@ -75,6 +75,7 @@ ZOOMS = (0.125, 0.25, 1 / 3, 0.5, 2 / 3, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0)
 MAX_VIEW_PIXELS = 16_000_000  # kính lúp: ảnh hiển thị lớn tới chừng này điểm ảnh
 MAX_SIDE = 10_000  # đổi cỡ ảnh: cạnh lớn nhất
 HISTORY_LIMIT = 40
+OUTSIDE_POLL_MS = 40  # kiểm tra bấm chuột ra ngoài khung để đóng (như Esc)
 MIN_DRAG = 3  # điểm ảnh: kéo ngắn hơn coi như bấm nhầm, không vẽ
 SHIFT_MASK, CONTROL_MASK = 0x0001, 0x0004
 ERASE_RADIUS = 6  # điểm ảnh: tẩy bấm gần nét vẽ chừng này là trúng
@@ -938,6 +939,9 @@ class Editor:
         self._menu = None
         self._menu_images = []
         self._menu_open = False
+        self._dialog_open = False
+        self._outside_pressed = False
+        self._outside_ignore_until = 0.0
 
         self.bar_font = tkfont.Font(root=root, family=UI_FONT, size=9, weight="bold")
         self.field_font = tkfont.Font(root=root, family=UI_FONT, size=9)
@@ -1597,6 +1601,8 @@ class Editor:
         finally:
             menu.grab_release()
             self._menu_open = False
+            self._outside_pressed = self._mouse_pressed()
+            self._outside_ignore_until = time.monotonic() + 0.15
             self._menu = menu  # giữ tới lần mở sau (lệnh của menu chạy sau khi tk_popup trả về)
 
     def _show_tip(self, item):
@@ -1633,6 +1639,28 @@ class Editor:
             self.root.after_cancel(job)
 
     # ---------- hiện cửa sổ ----------
+    def _mouse_pressed(self):
+        return any(selection.key_down(vk) for vk in (selection.VK_LBUTTON, selection.VK_RBUTTON, selection.VK_MBUTTON))
+
+    def _inside_window(self, point):
+        x, y = point
+        left, top = self.win_pos
+        width, height = self.window_size
+        return left <= x < left + width and top <= y < top + height
+
+    def _poll_outside(self):
+        """Bấm chuột ra ngoài khung cửa sổ chụp: đóng ngay tương tự nhấn Esc (trừ khi đang mở menu/hộp thoại/kéo)."""
+        if self.closed:
+            return
+        pressed = self._mouse_pressed()
+        busy = (self._menu_open or self._dialog_open or self._dragging or self._move_from is not None
+                or self._text_drag is not None or time.monotonic() < self._outside_ignore_until)
+        if not busy and pressed and not self._outside_pressed and not self._inside_window(selection.cursor_pos()):
+            self.close(ask=False)
+            return
+        self._outside_pressed = pressed
+        self._later("outside", OUTSIDE_POLL_MS, self._poll_outside)
+
     def show(self):
         win = self.win
         win.deiconify()
@@ -1642,6 +1670,9 @@ class Editor:
         win.lift()
         win.focus_force()
         self.canvas.focus_set()
+        self._outside_pressed = self._mouse_pressed()
+        self._outside_ignore_until = time.monotonic() + 0.12
+        self._later("outside", OUTSIDE_POLL_MS, self._poll_outside)
 
     # ---------- lựa chọn ----------
     def set_tool(self, kind):
@@ -2645,8 +2676,14 @@ class Editor:
         dlg.geometry(f"+{self.bar_pos[0] + 60}+{self.bar_pos[1] + round(RIB * self.u)}")
         entries[0].focus_set()
         entries[0].select_range(0, "end")
-        dlg.grab_set()
-        self.win.wait_window(dlg)
+        self._dialog_open = True
+        try:
+            dlg.grab_set()
+            self.win.wait_window(dlg)
+        finally:
+            self._dialog_open = False
+            self._outside_pressed = self._mouse_pressed()
+            self._outside_ignore_until = time.monotonic() + 0.15
         if result and not self.closed:
             self.resize_image(*result[0])
         self._refocus()
@@ -2931,10 +2968,14 @@ class Editor:
     def _dialog(self, ask):
         """Hộp thoại hiện trên cùng: tạm bỏ "luôn trên cùng" của cửa sổ vẽ trong lúc hỏi."""
         self._hide_tip()
+        self._dialog_open = True
         self.win.attributes("-topmost", False)
         try:
             return ask()
         finally:
+            self._dialog_open = False
+            self._outside_pressed = self._mouse_pressed()
+            self._outside_ignore_until = time.monotonic() + 0.15
             if not self.closed:
                 self.win.attributes("-topmost", True)
                 self.win.lift()

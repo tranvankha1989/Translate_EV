@@ -84,7 +84,7 @@ Dùng khi gửi ảnh màn hình cho khách hàng, đồng nghiệp: khoanh ch�
   - Bấm vào chữ đã viết để sửa (thanh công cụ hiện đúng định dạng của chữ đó), kéo để dời chỗ; bấm đúp vào chữ khi đang cầm công cụ khác cũng sửa được. `Ctrl+V` dán chữ từ clipboard.
 - **Tẩy**: bấm vào nét vẽ nào (hình, nét cọ, chữ, vùng đổ màu) thì xóa nét đó; giữ chuột kéo qua để xóa nhiều nét. Con trỏ thành bàn tay khi nằm trên một nét vẽ.
 - Hình vẽ, chữ và vùng đổ màu nằm riêng nên tẩy, sửa được, kể cả sau khi Cắt. Xoay, lật, đổi cỡ và dời vùng chọn thì gộp hình vào ảnh trước (vẫn hoàn tác được).
-- `Ctrl+Z` / `Ctrl+Y`: hoàn tác / làm lại mọi thao tác (vẽ, tẩy, sửa chữ, cắt, xoay, đổi cỡ...); đường cong, đa giác đang vẽ dở thì `Ctrl+Z` bỏ nó. `Esc`: thoát ngay (đang gõ chữ thì `Esc` lần đầu là xong chữ). Nút đóng ✕ thì hỏi lại nếu ảnh đã vẽ chưa được chép hoặc lưu.
+- `Ctrl+Z` / `Ctrl+Y`: hoàn tác / làm lại mọi thao tác (vẽ, tẩy, sửa chữ, cắt, xoay, đổi cỡ...); đường cong, đa giác đang vẽ dở thì `Ctrl+Z` bỏ nó. `Esc` hoặc **bấm chuột ra ngoài khung**: đóng ngay không hỏi (đang gõ chữ hoặc mở thanh Tách nền thì `Esc` lần đầu là xong thao tác đó). Nút đóng ✕ thì hỏi lại nếu ảnh đã vẽ chưa được chép hoặc lưu.
 - Phím chọn nhanh: `S` chọn vùng, `C` cắt, `B` tách nền, `R` chữ nhật, `O` elip, `L` đường thẳng, `A` mũi tên, `K` đường cong, `G` đa giác, `P` cọ, `H` bút dạ quang, `N` bút chì, `F` đổ màu, `I` hút màu, `Z` kính lúp, `T` chữ, `E` tẩy, `V` di chuyển; `1`–`9` chọn màu trong bảng.
 - **Lưu…** (`Ctrl+S`): lưu ảnh ra file PNG hoặc JPEG.
 - Ảnh được chép đúng kích thước gốc, nét vẽ mịn. Không tốn lượt Gemini, không gửi ảnh đi đâu.
