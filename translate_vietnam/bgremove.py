@@ -17,9 +17,11 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 TOLERANCES = (("low", "Nhẹ (nền phẳng, sắc nét)", 18),
               ("medium", "Vừa (mặc định)", 36),
-              ("high", "Mạnh (nền hơi loang / ảnh nén)", 60))
+              ("high", "Mạnh (nền hơi loang / ảnh nén)", 60),
+              ("very_high", "Rất mạnh (nền chuyển sắc / kim loại)", 85))
 DEFAULT_TOLERANCE = 36
 DEFAULT_MODE = "smart"
+MIN_TOLERANCE, MAX_TOLERANCE, TOLERANCE_STEP = 6, 120, 6
 
 _CHECK_LIGHT = (255, 255, 255)
 _CHECK_DARK = (216, 220, 224)
@@ -222,6 +224,59 @@ def remove_background(image, mode=DEFAULT_MODE, tolerance=DEFAULT_TOLERANCE, bg_
     return _decontaminate(rgb, alpha, bg_color), bg_color
 
 
+def _sample_color_at(rgba, x, y):
+    """Lấy màu tại (x, y), lấy trung bình các điểm đục lân cận 3x3 gần màu để tránh nhiễu hạt ảnh."""
+    width, height = rgba.size
+    r0, g0, b0, a0 = rgba.getpixel((x, y))
+    if a0 == 0:
+        return None
+    px = rgba.load()
+    near = []
+    for ny in range(max(0, y - 1), min(height, y + 2)):
+        for nx in range(max(0, x - 1), min(width, x + 2)):
+            r, g, b, a = px[nx, ny]
+            if a > 128 and max(abs(r - r0), abs(g - g0), abs(b - b0)) <= 24:
+                near.append((r, g, b))
+    if not near:
+        return (r0, g0, b0)
+    n = len(near)
+    return (round(sum(c[0] for c in near) / n),
+            round(sum(c[1] for c in near) / n),
+            round(sum(c[2] for c in near) / n))
+
+
+def erase_color_at(image, xy, tolerance=DEFAULT_TOLERANCE):
+    """Xóa toàn bộ điểm ảnh cùng màu với vị trí bấm xy (dùng để xóa thêm nền thứ 2, thứ 3...)."""
+    rgba = image.convert("RGBA")
+    x, y = int(xy[0]), int(xy[1])
+    width, height = rgba.size
+    if not (0 <= x < width and 0 <= y < height):
+        return rgba, None
+    target = _sample_color_at(rgba, x, y)
+    if target is None:
+        return rgba, None
+    tol = max(1, min(200, int(tolerance)))
+    orig_alpha = rgba.getchannel("A")
+    rgb = rgba.convert("RGB")
+    dist = _color_distance(rgb, target)
+    opaque = orig_alpha.point(lambda v: 255 if v > 0 else 0)
+    bg_mask = ImageChops.darker(dist.point(lambda v: 255 if v <= tol else 0), opaque)
+    if not bg_mask.getbbox():
+        return rgba, None
+
+    fg_mask = ImageChops.darker(ImageChops.invert(bg_mask), opaque)
+    fg_dist = _estimate_fg_contrast(dist, fg_mask, tol)
+    lo = max(6, min(tol, tol // 2))
+    hi = max(tol + 12, min(195, round(fg_dist * 0.85)))
+    soft = dist.point(_soft_alpha_table(lo, hi))
+    rim = ImageChops.subtract(bg_mask.filter(ImageFilter.MaxFilter(5)), bg_mask)
+    alpha = Image.new("L", (width, height), 255)
+    alpha.paste(0, mask=bg_mask)
+    alpha.paste(soft, mask=rim)
+    alpha = ImageChops.darker(alpha, orig_alpha)
+    return _decontaminate(rgb, alpha, target), target
+
+
 def erase_region_at(image, xy, tolerance=DEFAULT_TOLERANCE, flood_fn=None):
     """Xóa vùng nền liền màu tại tọa độ xy (cây đũa xóa nền) -> (ảnh RGBA mới, màu tại xy hoặc None)."""
     rgba = image.convert("RGBA")
@@ -229,10 +284,9 @@ def erase_region_at(image, xy, tolerance=DEFAULT_TOLERANCE, flood_fn=None):
     width, height = rgba.size
     if not (0 <= x < width and 0 <= y < height):
         return rgba, None
-    r, g, b, a = rgba.getpixel((x, y))
-    if a == 0:
+    target = _sample_color_at(rgba, x, y)
+    if target is None:
         return rgba, None
-    target = (r, g, b)
     tol = max(1, min(200, int(tolerance)))
     orig_alpha = rgba.getchannel("A")
     rgb = rgba.convert("RGB")
@@ -243,7 +297,7 @@ def erase_region_at(image, xy, tolerance=DEFAULT_TOLERANCE, flood_fn=None):
     if not bg_mask.getbbox():
         return rgba, None
 
-    fg_mask = ImageChops.invert(bg_mask)
+    fg_mask = ImageChops.darker(ImageChops.invert(bg_mask), opaque)
     fg_dist = _estimate_fg_contrast(dist, fg_mask, tol)
     lo = max(6, min(tol, tol // 2))
     hi = max(tol + 12, min(195, round(fg_dist * 0.85)))

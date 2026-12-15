@@ -74,6 +74,23 @@ class BgRemoveCoreTests(unittest.TestCase):
         self.assertEqual(out.getpixel((5, 5))[3], 0)
         self.assertEqual(out.getpixel((60, 60))[3], 255)
 
+    def test_erase_color_at_removes_second_background_layer(self):
+        # Ảnh có 2 nền: nền trắng ngoài + nền xám kim loại bên trong, chữ/logo đen ở giữa
+        img = Image.new("RGB", (200, 120), "white")
+        draw = ImageDraw.Draw(img)
+        draw.rectangle((20, 15, 180, 105), fill=(170, 172, 178))  # nền thứ 2 (kim loại)
+        draw.rectangle((70, 45, 130, 75), fill="white")  # lỗ trắng ở giữa
+        draw.rectangle((40, 25, 160, 35), fill=(40, 40, 40))  # nét chữ/logo đen cần giữ
+        s1, _ = bgremove.remove_background(img, mode="smart", tolerance=36, flood_fn=annotate._gdi_flood)
+        self.assertEqual(s1.getpixel((5, 5))[3], 0)
+        self.assertEqual(s1.getpixel((100, 60))[3], 0)
+        self.assertEqual(s1.getpixel((100, 90))[3], 255)  # nền xám vẫn còn sau bước 1
+        # Bước 2: bấm chọn nền xám để xóa nốt nền thứ 2
+        s2, target = bgremove.erase_color_at(s1, (100, 90), tolerance=36)
+        self.assertEqual(target, (170, 172, 178))
+        self.assertEqual(s2.getpixel((100, 90))[3], 0)  # nền xám đã mất
+        self.assertEqual(s2.getpixel((100, 30))[3], 255)  # nét chữ đen vẫn giữ nguyên
+
     def test_erase_region_at_removes_clicked_pocket_only(self):
         img = Image.new("RGB", (160, 100), "white")
         draw = ImageDraw.Draw(img)
@@ -150,6 +167,43 @@ class EditorBgRemoveTests(unittest.TestCase):
         ed._shortcut(type("E", (), {"state": 0, "keysym": "b", "char": "b"})())
         self.assertEqual(ed.image.mode, "RGBA")
         self.assertEqual(ed.image.getpixel((5, 5))[3], 0)
+
+    def test_remove_bg_opens_bg_row_and_allows_multi_background_clicks_and_esc(self):
+        ed = self.ed
+        # Vẽ thêm một nền xám thứ 2 có chữ đen bên trong trên ảnh trắng
+        img = Image.new("RGB", (240, 160), "white")
+        draw = ImageDraw.Draw(img)
+        draw.rectangle((30, 20, 210, 140), fill=(170, 172, 178))
+        draw.rectangle((80, 70, 160, 90), fill=(35, 35, 35))
+        ed._set_image(img, [])
+
+        self.assertFalse(ed.bg_row)
+        ed.remove_bg()  # bấm Tách nền -> xóa nền trắng + tự mở thanh Tách nền ở chế độ Chọn nền xóa
+        self.assertTrue(ed.bg_row)
+        self.assertEqual(ed.tool, "bg_color")
+        keys = [item["key"] for item in ed.layout]
+        for k in (("bg_auto",), ("bg_tool", "bg_color"), ("bg_tool", "bg_wand"),
+                  ("bg_tol_dec",), ("bg_tol",), ("bg_tol_inc",), ("bg_trim",)):
+            self.assertIn(k, keys)
+        self.assertEqual(ed.image.getpixel((5, 5))[3], 0)  # nền trắng đã xóa
+        self.assertEqual(ed.image.getpixel((50, 40))[3], 255)  # nền xám vẫn còn
+
+        # Bấm trực tiếp vào nền xám để xóa nền thứ 2
+        ed._press(ev(50, 40))
+        self.assertEqual(ed.image.getpixel((50, 40))[3], 0)  # nền xám cũng đã xóa
+        self.assertEqual(ed.image.getpixel((120, 80))[3], 255)  # nét chữ đen vẫn giữ
+
+        # Chỉnh độ nhạy bằng nút +/-
+        tol0 = ed.bg_tolerance
+        ed.step_bg_tolerance(bgremove.TOLERANCE_STEP)
+        self.assertEqual(ed.bg_tolerance, tol0 + bgremove.TOLERANCE_STEP)
+        ed.step_bg_tolerance(-bgremove.TOLERANCE_STEP)
+        self.assertEqual(ed.bg_tolerance, tol0)
+
+        # Esc lần 1 chỉ đóng thanh Tách nền (không đóng cửa sổ ảnh)
+        ed._escape()
+        self.assertFalse(ed.bg_row)
+        self.assertFalse(ed.closed)
 
     def test_wand_tool_erases_clicked_region_and_undo_restores(self):
         ed = self.ed
