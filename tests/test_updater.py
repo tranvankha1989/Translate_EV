@@ -8,11 +8,13 @@ from translate_vietnam import updater
 
 
 class FakeResponse:
-    def __init__(self, status=200, payload=None, text="", content=b""):
+    def __init__(self, status=200, payload=None, text="", content=b"", headers=None, url=""):
         self.status_code = status
         self._payload = payload
         self.text = text
         self._content = content
+        self.headers = headers or {}
+        self.url = url
 
     def json(self):
         return self._payload
@@ -85,7 +87,23 @@ class FetchTests(unittest.TestCase):
 
     def test_github_error_is_reported(self):
         with self.assertRaises(updater.UpdateError):
-            updater.fetch_latest(FakeSession({updater.API_URL: FakeResponse(403)}))
+            updater.fetch_latest(FakeSession({updater.API_URL: FakeResponse(500)}))
+        with self.assertRaises(updater.UpdateError):
+            updater.fetch_latest(FakeSession({updater.API_URL: FakeResponse(403),
+                                              updater.RELEASES_PAGE: FakeResponse(503)}))
+
+    def test_api_rate_limit_403_falls_back_to_web_redirect(self):
+        tag = "v9.8.7"
+        session = FakeSession({
+            updater.API_URL: FakeResponse(403),
+            updater.RELEASES_PAGE: FakeResponse(
+                302, headers={"Location": f"https://github.com/{updater.UPDATE_REPO}/releases/tag/{tag}"}),
+        })
+        release = updater.fetch_latest(session)
+        self.assertEqual((release.version, release.tag), ("9.8.7", tag))
+        self.assertTrue(release.asset_url.endswith(f"/releases/download/{tag}/{updater.ASSET_NAME}"))
+        self.assertTrue(release.checksum_url.endswith(f"/releases/download/{tag}/{updater.CHECKSUM_NAME}"))
+        self.assertEqual(release.asset_size, 0)
 
     def test_test_override_only_accepts_localhost(self):
         with patch.dict(os.environ, {updater.TEST_API_ENV: "https://evil.example/latest"}):
@@ -136,6 +154,18 @@ class DownloadTests(unittest.TestCase):
         release = self.release(with_checksum=False, digest=f"sha256:{EXE_SHA}")
         session = FakeSession({"https://dl/TranslateVietnam.exe": FakeResponse(content=EXE)})
         updater.download(release, self.dest, session=session)
+        self.assertTrue(os.path.exists(self.dest))
+
+    def test_download_uses_content_length_when_asset_size_unknown(self):
+        release = self.release()
+        release.asset_size = 0
+        progress = []
+        session = FakeSession({
+            "https://dl/TranslateVietnam.exe": FakeResponse(content=EXE, headers={"Content-Length": str(len(EXE))}),
+            "https://dl/TranslateVietnam.exe.sha256": FakeResponse(text=f"{EXE_SHA}  TranslateVietnam.exe\n"),
+        })
+        updater.download(release, self.dest, progress.append, session)
+        self.assertEqual(progress[-1], 1.0)
         self.assertTrue(os.path.exists(self.dest))
 
     def test_release_without_any_checksum_is_refused(self):

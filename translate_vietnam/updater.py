@@ -76,12 +76,48 @@ def api_url():
     return API_URL
 
 
+def _fetch_latest_from_web(session, timeout=10):
+    """Dự phòng khi api.github.com bị giới hạn lượt (HTTP 403/429): đọc tag mới nhất qua chuyển hướng trang web."""
+    r = session.get(RELEASES_PAGE, headers={"User-Agent": HEADERS["User-Agent"]},
+                    allow_redirects=False, timeout=timeout)
+    location = (getattr(r, "headers", None) or {}).get("Location") or getattr(r, "url", "") or ""
+    if r.status_code == 404:
+        return None
+    if r.status_code not in (200, 301, 302, 303, 307, 308):
+        return None
+    match = re.search(r"/releases/tag/([^/?#]+)", location)
+    if not match:
+        return None
+    tag = match.group(1)
+    if not parse_version(tag):
+        return None
+    base = f"https://github.com/{UPDATE_REPO}/releases"
+    return Release(
+        version=tag.lstrip("vV"),
+        tag=tag,
+        notes="",
+        page_url=f"{base}/tag/{tag}",
+        asset_url=f"{base}/download/{tag}/{ASSET_NAME}",
+        asset_size=0,
+        checksum_url=f"{base}/download/{tag}/{CHECKSUM_NAME}",
+        digest=None,
+    )
+
+
 def fetch_latest(session=None, timeout=10):
     """Bản phát hành mới nhất (không tính bản nháp / thử nghiệm), hoặc None nếu chưa có."""
     session = session or requests.Session()
-    r = session.get(api_url(), headers=HEADERS, timeout=timeout)
+    url = api_url()
+    r = session.get(url, headers=HEADERS, timeout=timeout)
     if r.status_code == 404:
         return None
+    if r.status_code in (403, 429) and url == API_URL:
+        try:
+            fallback = _fetch_latest_from_web(session, timeout=timeout)
+        except (requests.RequestException, KeyError):
+            fallback = None
+        if fallback is not None:
+            return fallback
     if r.status_code != 200:
         raise UpdateError(f"GitHub trả về HTTP {r.status_code}")
     data = r.json()
@@ -277,6 +313,8 @@ def download(release, dest, on_progress=None, session=None):
                          stream=True, timeout=(10, 60)) as r:
             if r.status_code != 200:
                 raise UpdateError(f"Không tải được bản cập nhật (HTTP {r.status_code})")
+            header_len = (getattr(r, "headers", None) or {}).get("Content-Length")
+            total_size = release.asset_size or (int(header_len) if str(header_len or "").isdigit() else 0)
             with open(partial, "wb") as f:
                 for block in r.iter_content(256 * 1024):
                     if not block:
@@ -286,9 +324,9 @@ def download(release, dest, on_progress=None, session=None):
                     f.write(block)
                     digest.update(block)
                     received += len(block)
-                    if on_progress and release.asset_size:
-                        on_progress(min(1.0, received / release.asset_size))
-        if release.asset_size and received != release.asset_size:
+                    if on_progress and total_size:
+                        on_progress(min(1.0, received / total_size))
+        if total_size and received != total_size:
             raise UpdateError("File tải về không đủ dung lượng.")
         if digest.hexdigest() != expected:
             raise UpdateError("Mã SHA-256 không khớp, đã hủy cập nhật.")
