@@ -65,7 +65,7 @@ Dùng khi gửi ảnh màn hình cho khách hàng, đồng nghiệp: khoanh ch�
 1. Nhấn `Ctrl+Alt+D` (hoặc chuột phải vào icon → *Chụp màn hình để vẽ*, hoặc nút **Chụp ngay** trong Bảng điều khiển): màn hình mờ đi, con trỏ thành dấu chữ thập trắng viền đen (nền tối hay sáng đều thấy rõ), kéo chuột chọn vùng cần chụp. `Esc` hoặc chuột phải để hủy. Thả chuột là **ảnh vừa cắt đã nằm trong clipboard**: chỉ cần cắt ảnh thì dán `Ctrl+V` luôn, không phải bấm gì thêm.
 2. Ảnh vừa cắt hiện trong một cửa sổ gọn, nằm đúng chỗ vừa chụp. Thanh công cụ là thanh tiêu đề của cửa sổ. Ảnh nhỏ hơn thanh công cụ thì nằm giữa, có viền mảnh, phần thừa xung quanh là kính mờ (thấy lờ mờ phía sau); ảnh lớn thì lấp kín cửa sổ, không có kính mờ. Màn hình phía sau không bị phủ mờ: các app khác vẫn dùng bình thường. Thanh công cụ hai hàng, sắp như Paint của Windows:
    - **Chọn vùng** ▾ (chữ nhật hoặc tự do): kéo vùng chọn để dời (chỗ cũ tô Màu 2), `Delete` để xóa, `Ctrl+A` chọn cả ảnh.
-   - **Ảnh**: **Cắt** (kéo khung vùng muốn giữ; đang có vùng chọn thì cắt theo vùng chọn), **Đổi cỡ** (theo % hoặc điểm ảnh, giữ tỉ lệ), **Xoay** ▾ (phải 90°, trái 90°, 180°), **Lật** ▾ (dọc, ngang). Đang có vùng chọn thì chỉ xoay / lật vùng đó.
+   - **Ảnh**: **Cắt** (kéo khung vùng muốn giữ; đang có vùng chọn thì cắt theo vùng chọn), **Đổi cỡ** (theo % hoặc điểm ảnh, giữ tỉ lệ), **Xoay** ▾ (phải 90°, trái 90°, 180°), **Lật** ▾ (dọc, ngang), **Tách nền** (`B`) ▾ (xóa nền thành trong suốt PNG: tách nền ngoài giữ phần bên trong, xóa toàn bộ màu nền cho tranh nét / chữ ký / chữ, chấm xóa từng vùng nền bằng chuột, chỉnh độ nhạy Nhẹ / Vừa / Mạnh, cắt sát viền trong suốt; ảnh đã tách nền hiện trên nền caro và chép ra clipboard ở dạng PNG trong suốt). Đang có vùng chọn thì chỉ xoay / lật vùng đó.
    - **Công cụ**: **bút chì**, **đổ màu** (tô vùng liền màu), **viết chữ**, **tẩy**, **hút màu** (lấy màu trên ảnh), **kính lúp** (bấm để phóng to, chuột phải để thu nhỏ; `Ctrl` + lăn chuột, `Ctrl+0` vừa khung; ảnh to hơn màn hình thì lăn chuột / kéo chuột giữa để xem phần khác), **di chuyển**.
    - **Cọ** ▾: cọ tròn, bút dạ quang (trong suốt, tô sáng chữ), bút thư pháp, bình phun sơn.
    - **Hình**: 14 hình hiện sẵn, ▾ mở đủ 24 hình: đường thẳng, mũi tên chỉ, đường cong (kéo đường thẳng rồi kéo thêm hai lần để uốn), chữ nhật, elip, chữ nhật bo góc, đa giác (bấm từng đỉnh, bấm đúp để khép), tam giác, tam giác vuông, thoi, ngũ giác, lục giác, 4 mũi tên khối, sao 4 / 5 / 6 cánh, khung chú thích chữ nhật / bầu dục / đám mây, trái tim, tia chớp.
@@ -85,7 +85,7 @@ Dùng khi gửi ảnh màn hình cho khách hàng, đồng nghiệp: khoanh ch�
 - **Tẩy**: bấm vào nét vẽ nào (hình, nét cọ, chữ, vùng đổ màu) thì xóa nét đó; giữ chuột kéo qua để xóa nhiều nét. Con trỏ thành bàn tay khi nằm trên một nét vẽ.
 - Hình vẽ, chữ và vùng đổ màu nằm riêng nên tẩy, sửa được, kể cả sau khi Cắt. Xoay, lật, đổi cỡ và dời vùng chọn thì gộp hình vào ảnh trước (vẫn hoàn tác được).
 - `Ctrl+Z` / `Ctrl+Y`: hoàn tác / làm lại mọi thao tác (vẽ, tẩy, sửa chữ, cắt, xoay, đổi cỡ...); đường cong, đa giác đang vẽ dở thì `Ctrl+Z` bỏ nó. `Esc`: thoát ngay (đang gõ chữ thì `Esc` lần đầu là xong chữ). Nút đóng ✕ thì hỏi lại nếu ảnh đã vẽ chưa được chép hoặc lưu.
-- Phím chọn nhanh: `S` chọn vùng, `C` cắt, `R` chữ nhật, `O` elip, `L` đường thẳng, `A` mũi tên, `K` đường cong, `G` đa giác, `P` cọ, `H` bút dạ quang, `N` bút chì, `F` đổ màu, `I` hút màu, `Z` kính lúp, `T` chữ, `E` tẩy, `V` di chuyển; `1`–`9` chọn màu trong bảng.
+- Phím chọn nhanh: `S` chọn vùng, `C` cắt, `B` tách nền, `R` chữ nhật, `O` elip, `L` đường thẳng, `A` mũi tên, `K` đường cong, `G` đa giác, `P` cọ, `H` bút dạ quang, `N` bút chì, `F` đổ màu, `I` hút màu, `Z` kính lúp, `T` chữ, `E` tẩy, `V` di chuyển; `1`–`9` chọn màu trong bảng.
 - **Lưu…** (`Ctrl+S`): lưu ảnh ra file PNG hoặc JPEG.
 - Ảnh được chép đúng kích thước gốc, nét vẽ mịn. Không tốn lượt Gemini, không gửi ảnh đi đâu.
 - Đổi phím chụp ở ô *Phím chụp* trong phần **Chụp màn hình và vẽ lên ảnh** của Bảng điều khiển: chọn phím có sẵn (`Ctrl+Alt+D`, `Ctrl+Alt+A`, `F7`), *Không dùng phím tắt*, hoặc *Phím tự chọn…* rồi bấm phím hoặc tổ hợp phím muốn dùng (F1–F24, hoặc chữ / số kèm Ctrl, Alt, Win; ví dụ `F6`, `Ctrl+Alt+S`, `Win+Shift+A`) và bấm **Lưu**, giống cách chọn phím dịch. Phím đang bị phần mềm khác chiếm thì app báo và giữ phím cũ.
@@ -197,7 +197,8 @@ Translate Vietnam/
 │   ├── hotkeys.py          Phím tắt toàn cục
 │   ├── region.py           Lớp phủ mờ để kéo chọn vùng màn hình cần dịch
 │   ├── popup.py            Khung bản dịch ngay dưới vùng đã chọn
-│   ├── annotate.py         Cửa sổ vẽ lên ảnh chụp kiểu Paint (chọn vùng, cắt, xoay, cọ, hình, chữ) và chép ảnh
+│   ├── annotate.py         Cửa sổ vẽ lên ảnh chụp kiểu Paint (chọn vùng, cắt, xoay, tách nền, cọ, hình, chữ) và chép ảnh
+│   ├── bgremove.py         Tách nền ảnh thành trong suốt (tách nền ngoài, xóa toàn bộ màu nền, chấm xóa vùng, cắt sát viền)
 │   ├── shapes.py           Hình học các hình vẽ: sao, mũi tên khối, khung chú thích, đường cong, nét đứt
 │   ├── cursors.py          Con trỏ chữ thập trắng viền đen, thấy rõ trên lớp phủ mờ và mọi ảnh
 │   ├── selection.py        Tọa độ màn hình, vị trí khung, nối dòng chữ bị ngắt

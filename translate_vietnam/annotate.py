@@ -2,7 +2,7 @@
 
 Ảnh vừa cắt hiện trong một cửa sổ gọn; thanh công cụ (kiểu Paint, hai hàng) là thanh tiêu đề:
 - Chọn vùng (chữ nhật / tự do): kéo vùng chọn để dời, Delete để xóa, Cắt để chỉ giữ vùng chọn, xoay / lật vùng chọn.
-- Ảnh: cắt, đổi cỡ, xoay, lật.
+- Ảnh: cắt, đổi cỡ, xoay, lật, tách nền (tự động / xóa toàn bộ màu nền / chấm xóa từng vùng / cắt sát viền trong suốt).
 - Công cụ: bút chì, đổ màu, viết chữ, tẩy (bấm nét nào xóa nét đó), hút màu, kính lúp, di chuyển cửa sổ.
 - Cọ: cọ tròn, bút dạ quang, bút thư pháp, bình phun sơn.
 - Hình: đường thẳng, mũi tên, đường cong, chữ nhật, elip, đa giác, sao, mũi tên khối, khung chú thích... với viền
@@ -28,7 +28,7 @@ from tkinter import filedialog, messagebox
 
 from PIL import Image, ImageChops, ImageColor, ImageDraw, ImageFilter, ImageFont, ImageGrab, ImageTk
 
-from . import cursors, selection
+from . import bgremove, cursors, selection
 from . import shapes as geo
 
 # ---------------------------------------------------------------- công cụ, màu, cỡ nét
@@ -37,6 +37,8 @@ TOOL_TIPS = {
     "select": "Chọn vùng (S): kéo khung chọn; kéo vùng chọn để dời, Delete để xóa, Ctrl+A chọn cả ảnh",
     "crop": "Cắt ảnh (C): kéo khung vùng muốn giữ; đang có vùng chọn thì cắt theo vùng chọn",
     "resize": "Đổi cỡ ảnh",
+    "removebg": "Tách nền (B): bấm để xóa nền ảnh",
+    "bg_wand": "Chấm xóa nền: bấm vào vùng nền cần xóa để làm trong suốt",
     "pencil": "Bút chì (N)",
     "fill": "Đổ màu (F): bấm vào vùng cần tô bằng Màu 1",
     "text": "Viết chữ (T): bấm vào ảnh rồi gõ; bấm vào chữ đã viết để sửa, kéo để dời",
@@ -45,6 +47,8 @@ TOOL_TIPS = {
     "picker": "Hút màu (I): bấm vào ảnh để lấy màu đó",
     "zoom": "Kính lúp (Z): bấm để phóng to, chuột phải để thu nhỏ; Ctrl + lăn chuột, Ctrl+0: vừa khung",
 }
+BG_MODES = (("edge", "Tách nền ngoài (giữ phần bên trong)"),
+            ("all", "Xóa toàn bộ màu nền (tranh nét, chữ ký, chữ)"))
 BRUSHES = (("pen", "Cọ tròn"), ("marker", "Bút dạ quang"), ("calligraphy", "Bút thư pháp"),
            ("airbrush", "Bình phun sơn"))
 BRUSH_NAMES = dict(BRUSHES)
@@ -507,7 +511,8 @@ def shape_sprite(shape, size, scale=1.0):
 
 
 def render(image, shapes):
-    """Ảnh chụp + các hình đã vẽ (theo thứ tự) -> ảnh RGB mới, nét vẽ mịn."""
+    """Ảnh chụp + các hình đã vẽ (theo thứ tự) -> ảnh mới (RGBA nếu nền trong suốt, ngược lại RGB), nét vẽ mịn."""
+    keep_alpha = image.mode == "RGBA"
     base = image.convert("RGBA")
     for shape in shapes:
         if shape.kind == "text" and not shape.text:
@@ -516,7 +521,7 @@ def render(image, shapes):
         if got:
             sprite, x, y = got
             base.alpha_composite(sprite, (x, y))
-    return base.convert("RGB")
+    return base if keep_alpha else base.convert("RGB")
 
 
 # ---------------------------------------------------------------- đổ màu (tô vùng liền màu)
@@ -585,10 +590,13 @@ def _gdi_flood(allowed, xy):
 
 def flood_region(image, xy, tolerance=FILL_TOLERANCE):
     """Mặt nạ (L, 255: tô) của vùng liền màu quanh xy, nở thêm một điểm ảnh để phủ cả viền răng cưa."""
-    rgb = image.convert("RGB")
-    target = rgb.getpixel(xy)
-    r, g, b = ImageChops.difference(rgb, Image.new("RGB", rgb.size, target)).split()
-    allowed = ImageChops.lighter(ImageChops.lighter(r, g), b).point(lambda v: 255 if v <= tolerance else 0)
+    if image.mode == "RGBA" and image.getpixel(xy)[3] == 0:
+        allowed = image.getchannel("A").point(lambda v: 255 if v == 0 else 0)
+    else:
+        rgb = bgremove.opaque_rgb(image)
+        target = rgb.getpixel(xy)
+        r, g, b = ImageChops.difference(rgb, Image.new("RGB", rgb.size, target)).split()
+        allowed = ImageChops.lighter(ImageChops.lighter(r, g), b).point(lambda v: 255 if v <= tolerance else 0)
     region = None
     try:
         region = _gdi_flood(allowed, xy)
@@ -627,19 +635,23 @@ GMEM_MOVEABLE = 0x0002
 def dib_bytes(image):
     """Ảnh -> dữ liệu CF_DIB (file BMP bỏ 14 byte đầu): Zalo, Word, Outlook, Paint... đều dán được."""
     buffer = io.BytesIO()
-    image.convert("RGB").save(buffer, "BMP")
+    bgremove.opaque_rgb(image).save(buffer, "BMP")
     return buffer.getvalue()[14:]
 
 
 def png_bytes(image):
     buffer = io.BytesIO()
-    image.convert("RGB").save(buffer, "PNG")
+    (image if image.mode == "RGBA" else image.convert("RGB")).save(buffer, "PNG")
     return buffer.getvalue()
 
 
 def copy_image(image, hwnd=None, attempts=10):
-    """Đặt ảnh vào clipboard (dạng DIB và PNG). Trả về False nếu app khác đang giữ clipboard."""
-    formats = [(CF_DIB, dib_bytes(image)), (user32.RegisterClipboardFormatW("PNG"), png_bytes(image))]
+    """Đặt ảnh vào clipboard (dạng DIB và PNG; ảnh trong suốt ưu tiên PNG). Trả về False nếu clipboard đang bận."""
+    png_fmt = user32.RegisterClipboardFormatW("PNG")
+    if image.mode == "RGBA":
+        formats = [(png_fmt, png_bytes(image)), (CF_DIB, dib_bytes(image))]
+    else:
+        formats = [(CF_DIB, dib_bytes(image)), (png_fmt, png_bytes(image))]
     for attempt in range(attempts):
         if user32.OpenClipboard(hwnd):
             break
@@ -743,6 +755,28 @@ def icon_image(name, color, w, h=None):
         d.polygon(P((.12, .5), (.8, .5), (.46, .84)), fill=color)
         d.line(P((.46, .16), (.3, .04)), fill=color, width=lw)
         d.ellipse((S * .8, T * .56, S * .96, T * .84), fill=color)
+    elif name == "removebg":  # khung caro trong suốt với hình chủ thể nổi bật ở giữa (biểu tượng tách nền)
+        d.rounded_rectangle((S * .08, T * .08, S * .92, T * .92), radius=S * .12, outline=rgb + (180,), width=max(1, lw // 2))
+        cell = S * .19
+        for row in range(4):
+            for col in range(4):
+                if (row + col) % 2 == 0:
+                    cx0, cy0 = S * .12 + col * cell, T * .12 + row * cell
+                    d.rectangle((cx0, cy0, cx0 + cell, cy0 + cell), fill=rgb + (75,))
+        # chủ thể nổi bật ở giữa (đầu + vai kiểu tách nền Paint / Photoshop)
+        d.ellipse((S * .35, T * .22, S * .65, T * .52), fill=color)
+        d.pieslice((S * .2, T * .52, S * .8, T * 1.06), 180, 360, fill=color)
+        d.rectangle((S * .2, T * .78, S * .8, T * .88), fill=color)
+    elif name == "bg_wand":  # cây đũa phép xóa nền
+        d.line(P((.16, .84), (.66, .34)), fill=color, width=max(2, round(lw * 1.25)))
+        d.line(P((.54, .46), (.66, .34)), fill=rgb + (130,), width=max(2, round(lw * 1.25)))
+        for sx, sy, sr in ((.76, .24, .11), (.50, .18, .06), (.84, .50, .06)):
+            d.line(P((sx - sr, sy), (sx + sr, sy)), fill=color, width=max(1, round(lw * .75)))
+            d.line(P((sx, sy - sr), (sx, sy + sr)), fill=color, width=max(1, round(lw * .75)))
+    elif name == "trim":  # 4 góc thu vào trong (cắt sát viền trong suốt)
+        d.rectangle((S * .26, T * .26, S * .74, T * .74), outline=color, width=lw)
+        for ax, ay, bx, by in ((.08, .5, .24, .5), (.92, .5, .76, .5), (.5, .08, .5, .24), (.5, .92, .5, .76)):
+            d.line(P((ax, ay), (bx, by)), fill=color, width=max(1, round(lw * .85)))
     elif name == "flip":
         d.polygon(P((.06, .84), (.42, .84), (.42, .2)), fill=color)
         d.polygon(P((.58, .2), (.58, .84), (.94, .84)), outline=color, width=lw)
@@ -864,6 +898,8 @@ class Editor:
         self.slot = 1  # bảng màu đang đặt Màu 1 hay Màu 2
         self.outline, self.fill = "solid", "none"
         self.brush, self.select_mode, self.extra_shape = "pen", "rect", "star5"
+        self.bg_mode, self.bg_tolerance = bgremove.DEFAULT_MODE, bgremove.DEFAULT_TOLERANCE
+        self._last_bg_color = None
         self.last_draw_tool = DEFAULT_TOOL  # chọn màu / nét khi đang tẩy, di chuyển: quay về công cụ vẽ này
         self.entries = []  # [hình, các id trên canvas] theo thứ tự vẽ
         self.history, self.redo_stack = [], []  # các trạng thái (ảnh, các hình) để hoàn tác / làm lại
@@ -1049,11 +1085,16 @@ class Editor:
         self.stage.itemconfigure(self.glass_item, image=self.glass_photo)
 
     def _update_base(self):
-        """Ảnh nền trên canvas theo mức phóng (phóng to từ 2 lần: thấy rõ từng điểm ảnh như Paint)."""
+        """Ảnh nền trên canvas theo mức phóng (phóng to từ 2 lần: thấy rõ từng điểm ảnh như Paint).
+        Ảnh đã tách nền (RGBA) hiện trên nền caro để thấy rõ vùng trong suốt."""
         shown = self.image
         if abs(self.scale - 1) > 1e-6:
             shown = shown.resize(self.display_size, Image.Resampling.NEAREST if self.scale >= 2
                                  else Image.Resampling.LANCZOS)
+        if shown.mode == "RGBA":
+            bg = bgremove.checkerboard(shown.size, cell=max(6, round(8 * self.u)))
+            bg.paste(shown, (0, 0), shown)
+            shown = bg
         self.photo = ImageTk.PhotoImage(shown, master=self.win)
         self.canvas.itemconfigure(self.base_item, image=self.photo)
 
@@ -1144,6 +1185,8 @@ class Editor:
         separator()
         column([(("crop",), TOOL_TIPS["crop"], self.crop), (("resize",), TOOL_TIPS["resize"], self.resize_dialog)], 32)
         column([menu("rotate", "Xoay ảnh (hoặc vùng chọn)"), menu("flip", "Lật ảnh (hoặc vùng chọn)")], 44)
+        big((("removebg",), TOOL_TIPS["removebg"], self.remove_bg), 44,
+            menu("removebg", "Tùy chọn tách nền: kiểu tách, chấm xóa vùng, độ nhạy, cắt sát viền"))
         separator()
         for cells in ((tool("pencil"), tool("eraser")), (tool("fill"), tool("picker")),
                       (tool("text"), tool("zoom")), (tool("move"), None)):
@@ -1287,6 +1330,11 @@ class Editor:
                     letter, style = {"bold": ("B", "bold"), "italic": ("I", "italic"),
                                      "underline": ("U", "underline"), "strike": ("S", "overstrike")}[key[1]]
                     c.create_text(cx, cy, text=letter, font=(UI_FONT, 12, style), fill=color)
+            elif kind == "removebg":
+                selected = self.tool == "bg_wand"
+                self._cell_bg(item, selected, hover)
+                fg = ACCENT_FG if selected else BAR_FG
+                self._put_icon("bg_wand" if selected else "removebg", fg, 26, cx, cy)
             elif kind == "hint":
                 c.create_text(x0, cy, text=TEXT_HINT, font=self.field_font, fill="#9aa0a6", anchor="w")
             else:  # crop, resize, editcolor, swap, undo, redo, save, close
@@ -1303,7 +1351,7 @@ class Editor:
         x0, x1, y0, y1 = item["x0"], item["x1"], item["y0"], item["y1"]
         cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
         self._cell_bg(item, False, hover)
-        if which in ("select", "brush", "shapes"):
+        if which in ("select", "brush", "shapes", "removebg"):
             self._put_icon("chevron", BAR_FG, 10, cx, cy)
             return
         icon = {"rotate": "rotate", "flip": "flip", "outline": f"outline:{self.outline}",
@@ -1430,6 +1478,20 @@ class Editor:
             for label, op in (("Lật dọc (trên xuống dưới)", Image.Transpose.FLIP_TOP_BOTTOM),
                               ("Lật ngang (trái sang phải)", Image.Transpose.FLIP_LEFT_RIGHT)):
                 menu.add_command(label="  " + label, command=lambda o=op: self.transform(o))
+        elif which == "removebg":
+            var.set("bg_wand" if self.tool == "bg_wand" else self.bg_mode)
+            choice(BG_MODES[0][1], "edge", lambda: self.remove_bg("edge"), image("removebg"))
+            choice(BG_MODES[1][1], "all", lambda: self.remove_bg("all"), image("removebg"))
+            choice("Chấm xóa từng vùng nền (bấm chuột)", "bg_wand", lambda: self.set_tool("bg_wand"), image("bg_wand"))
+            menu.add_separator()
+            tol_var = tk.IntVar(master=menu, value=self.bg_tolerance)
+            for _key, label, value in bgremove.TOLERANCES:
+                menu.add_radiobutton(label=f"  Độ nhạy: {label}", variable=tol_var, value=value,
+                                     command=lambda v=value: self.set_bg_tolerance(v))
+            menu.add_separator()
+            trim_state = "normal" if bgremove.has_transparency(self.image) else "disabled"
+            menu.add_command(label="  Cắt sát viền trong suốt", image=image("trim"), compound="left",
+                             command=self.trim_transparent, state=trim_state)
         elif which == "brush":
             var.set(self.brush if self.tool in BRUSH_NAMES else "")
             for kind, name in BRUSHES:
@@ -1526,7 +1588,7 @@ class Editor:
         if self.closed:
             return
         cursor = cursor or {"eraser": ERASER_CURSOR, "move": MOVE_CURSOR, "text": TEXT_CURSOR,
-                            "picker": "tcross", "zoom": "sizing"}.get(self.tool, self.draw_cursor)
+                            "picker": "tcross", "bg_wand": "tcross", "zoom": "sizing"}.get(self.tool, self.draw_cursor)
         try:
             self.canvas.configure(cursor=cursor)
         except tk.TclError:
@@ -1617,6 +1679,9 @@ class Editor:
             self._finish_pending()
             return
         key = (event.char or "").lower()
+        if key == "b":
+            self.remove_bg()
+            return
         if key in SHORTCUTS:
             self.set_tool(SHORTCUTS[key])
         elif key and key in "123456789":
@@ -1737,9 +1802,10 @@ class Editor:
             self._crop_from = self._to_image(event, 0)
             self._draw_crop(self._crop_from)
             return
-        if tool in ("fill", "picker", "zoom"):
+        if tool in ("fill", "picker", "zoom", "bg_wand"):
             self._down = False
-            {"fill": self._fill_at, "picker": self._pick_at}.get(tool, lambda e: self.zoom_in(self._cpos(e)))(event)
+            {"fill": self._fill_at, "picker": self._pick_at,
+             "bg_wand": self._erase_bg_at}.get(tool, lambda e: self.zoom_in(self._cpos(e)))(event)
             return
         point = self._to_image(event)
         shape = self.current
@@ -2135,6 +2201,8 @@ class Editor:
                     self.canvas.tag_raise(item)
             self.canvas.tag_raise("overlay")
         self.copied = self.image is self.original and not self.entries
+        if self.image is self.original:
+            self._last_bg_color = None
         self._draw_bar()
 
     def _set_image(self, image, shapes=()):
@@ -2220,16 +2288,17 @@ class Editor:
         return left <= point[0] < right and top <= point[1] < bottom
 
     def _lift(self):
-        """Nhấc điểm ảnh trong vùng chọn lên để dời / xoay (gộp hình vẽ vào ảnh trước); chỗ cũ tô Màu 2."""
+        """Nhấc điểm ảnh trong vùng chọn lên để dời / xoay (gộp hình vẽ vào ảnh trước); chỗ cũ tô Màu 2 (hoặc trong suốt nếu ảnh RGBA)."""
         sel = self.sel
         self._finish_text()
         self._checkpoint()
         flat = self._flat()
         piece = flat.crop(sel["box"]).convert("RGBA")
         if sel["mask"] is not None:
-            piece.putalpha(sel["mask"])
+            piece.putalpha(ImageChops.darker(piece.getchannel("A"), sel["mask"]))
         hole = flat.copy()
-        hole.paste(ImageColor.getrgb(self.color2)[:3], sel["box"], sel["mask"])
+        fill_val = (0, 0, 0, 0) if flat.mode == "RGBA" else ImageColor.getrgb(self.color2)[:3]
+        hole.paste(fill_val, sel["box"], sel["mask"])
         sel["float"] = piece
         self._set_image(hole, [])
 
@@ -2241,7 +2310,12 @@ class Editor:
         self.canvas.delete("sel")
         if sel is not None and sel["float"] is not None:
             image = self.image.copy()
-            image.paste(sel["float"], sel["box"][:2], sel["float"])
+            if image.mode == "RGBA":
+                layer = Image.new("RGBA", image.size, (0, 0, 0, 0))
+                layer.paste(sel["float"], sel["box"][:2])
+                image = Image.alpha_composite(image, layer)
+            else:
+                image.paste(sel["float"], sel["box"][:2], sel["float"])
             self._set_image(image, self.shapes)
 
     def delete_selection(self):
@@ -2252,10 +2326,11 @@ class Editor:
             self._finish_text()
             self._checkpoint()
             flat = self._flat()
-            flat.paste(ImageColor.getrgb(self.color2)[:3], sel["box"], sel["mask"])
+            fill_val = (0, 0, 0, 0) if flat.mode == "RGBA" else ImageColor.getrgb(self.color2)[:3]
+            flat.paste(fill_val, sel["box"], sel["mask"])
             self.sel = None
             self._set_image(flat, [])
-        else:  # đã nhấc lên (chỗ cũ đã tô Màu 2): bỏ luôn phần nhấc lên
+        else:  # đã nhấc lên (chỗ cũ đã tô Màu 2 hoặc xóa trong suốt): bỏ luôn phần nhấc lên
             self.sel = None
             self.canvas.delete("sel")
 
@@ -2349,8 +2424,12 @@ class Editor:
             self._set_image(self.image.crop(box), [shifted(s, -left, -top) for s in self.shapes])
             return
         flat = self._flat().crop(box)
-        image = Image.new("RGB", flat.size, ImageColor.getrgb(self.color2)[:3])
-        image.paste(flat, (0, 0), mask)
+        if flat.mode == "RGBA":
+            image = flat.copy()
+            image.putalpha(ImageChops.darker(image.getchannel("A"), mask))
+        else:
+            image = Image.new("RGB", flat.size, ImageColor.getrgb(self.color2)[:3])
+            image.paste(flat, (0, 0), mask)
         self._set_image(image, [])
 
     def crop(self):
@@ -2492,6 +2571,56 @@ class Editor:
         if result and not self.closed:
             self.resize_image(*result[0])
         self._refocus()
+
+    # ---------- tách nền ----------
+    def set_bg_tolerance(self, value):
+        self.bg_tolerance = max(1, min(200, int(value)))
+
+    def remove_bg(self, mode=None):
+        """Xóa nền ảnh (thành trong suốt RGBA). Hoàn tác được bằng Ctrl+Z."""
+        if self.closed or self._dragging:
+            return
+        self._settle()
+        if mode is not None:
+            self.bg_mode = mode
+        if self.tool == "bg_wand":
+            self.set_tool(self.last_draw_tool)
+        flat = self._flat()
+        bg_color = bgremove.estimate_background(flat) or self._last_bg_color
+        out, used_bg = bgremove.remove_background(
+            flat, mode=self.bg_mode, tolerance=self.bg_tolerance, bg_color=bg_color, flood_fn=_gdi_flood)
+        if used_bg is not None:
+            self._last_bg_color = used_bg
+        if out.mode == self.image.mode and not self.entries and out.tobytes() == self.image.tobytes():
+            return
+        self._checkpoint()
+        self._set_image(out, [])
+
+    def _erase_bg_at(self, event):
+        """Cây đũa xóa nền: bấm vào vùng liền màu nào thì xóa trong suốt vùng đó."""
+        if self.closed:
+            return
+        xy = self._pixel(event)
+        self._settle()
+        flat = self._flat()
+        out, target = bgremove.erase_region_at(flat, xy, tolerance=self.bg_tolerance, flood_fn=_gdi_flood)
+        if target is None:
+            return
+        self._last_bg_color = target
+        self._checkpoint()
+        self._set_image(out, [])
+
+    def trim_transparent(self):
+        """Cắt sát các viền trong suốt thừa quanh chủ thể sau khi tách nền."""
+        if self.closed or self._dragging:
+            return
+        self._settle()
+        flat = self._flat()
+        trimmed, _offset = bgremove.trim_transparent(flat)
+        if trimmed.size == flat.size:
+            return
+        self._checkpoint()
+        self._set_image(trimmed, [])
 
     # ---------- đổ màu, hút màu ----------
     def _fill_at(self, event):
@@ -2736,10 +2865,11 @@ class Editor:
         if not path:
             return
         try:
+            res = self.result()
             if path.lower().endswith((".jpg", ".jpeg")):
-                self.result().save(path, quality=92)
+                bgremove.opaque_rgb(res).save(path, quality=92)
             else:
-                self.result().save(path)
+                res.save(path)
         except (OSError, ValueError) as e:
             reason = str(e)
             self._dialog(lambda: messagebox.showerror("Không lưu được ảnh", reason, parent=self.win))
