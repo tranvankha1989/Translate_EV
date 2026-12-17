@@ -885,6 +885,39 @@ def _blend(color, other, t):
     return "#%02x%02x%02x" % tuple(round(x + (y - x) * t) for x, y in zip(a, b))
 
 
+_open_editors = set()  # cửa sổ vẽ đang hiện
+_open_toasts = {}  # dòng báo đang hiện -> lệnh hẹn giờ (chờ / mờ dần) của nó
+
+
+def close_all():
+    """Trước lần chụp mới: đóng cửa sổ vẽ và dòng báo của lần chụp trước (không hỏi, như bấm ra ngoài / Esc).
+    Để lại chúng thì chúng nằm dưới lớp phủ mờ, rồi biến mất khi bấm chuột kéo vùng mới (màn hình chớp một
+    cái) hoặc lọt vào ảnh mới. Trả về True nếu vừa đóng cửa sổ nào (nên chờ chút cho chúng biến khỏi màn hình)."""
+    closed = False
+    for editor in list(_open_editors):
+        if editor._dialog_open:  # đang mở hộp thoại (Lưu ảnh, hỏi đóng): để người dùng trả lời xong
+            continue
+        editor.close(ask=False)
+        closed = True
+    for win, jobs in list(_open_toasts.items()):
+        _drop_toast(win, jobs)
+        closed = True
+    return closed
+
+
+def _drop_toast(win, jobs):
+    _open_toasts.pop(win, None)
+    for job in jobs:
+        try:
+            win.after_cancel(job)
+        except (tk.TclError, ValueError):
+            pass
+    try:
+        win.destroy()
+    except tk.TclError:
+        pass
+
+
 class Editor:
     """Một ảnh chụp đang vẽ, trong một cửa sổ gọn như cửa sổ thường: thanh công cụ kiểu Paint ở trên cùng là
     thanh tiêu đề (giữ chuột ở chỗ trống trên thanh rồi kéo để dời cửa sổ), ảnh nằm bên dưới. Ảnh nhỏ hơn thanh
@@ -1668,6 +1701,7 @@ class Editor:
 
     def show(self):
         win = self.win
+        _open_editors.add(self)
         win.deiconify()
         self._place_window(*self.win_pos)  # dời / đặt cỡ lại sau khi hiện (Windows có thể bỏ lệnh lúc ẩn)
         win.update_idletasks()
@@ -3108,6 +3142,7 @@ class Editor:
                 icon="warning", default="no", parent=self.win)):
             return
         self.closed = True
+        _open_editors.discard(self)
         for name in list(self._jobs):
             self._cancel(name)
         if self._tip is not None:
@@ -3128,13 +3163,15 @@ def toast(root, text, x, y, duration=1600):
     win.update_idletasks()
     win.geometry(f"+{x - win.winfo_reqwidth() // 2}+{y - win.winfo_reqheight() // 2}")
     _round_corners(win)
+    jobs = _open_toasts[win] = []
 
     def fade(alpha):
+        jobs.clear()
         if alpha <= 0:
-            win.destroy()
+            _drop_toast(win, jobs)
             return
         win.attributes("-alpha", alpha)
-        win.after(40, lambda: fade(round(alpha - 0.1, 2)))
+        jobs.append(win.after(40, lambda: fade(round(alpha - 0.1, 2))))
 
-    win.after(duration, lambda: fade(1.0))
+    jobs.append(win.after(duration, lambda: fade(1.0)))
     return win

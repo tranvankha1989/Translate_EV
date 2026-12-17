@@ -51,6 +51,7 @@ HOTKEY_NAMES = {"hotkey_vi": "Sang tiếng Việt", "hotkey_en": "Sang tiếng A
                 "trigger_key": "Phím dịch"}
 SNIP_HINT = "Kéo chuột chọn vùng cần chụp (ảnh tự chép vào clipboard), sau đó vẽ khung, mũi tên nếu cần   ·   Esc: hủy"
 SNIP_COPIED = "Đã chép ảnh · Ctrl+V để dán ngay · vẽ thêm thì nhấn Ctrl+C để chép lại"
+CLEAR_MS = 120  # đã đóng cửa sổ vẽ / dòng báo cũ: chờ chúng biến khỏi màn hình rồi mới phủ mờ
 REGION_MAX_SIDE = 2400  # ảnh vùng chọn lớn hơn thì thu nhỏ trước khi gửi Gemini (vẫn đủ nét để đọc)
 OCR_MIN_SIDE = 1000  # ảnh nhỏ hơn thì phóng to gấp đôi cho bộ đọc chữ của Windows đọc chính xác hơn
 MAX_WORKERS = 3
@@ -800,22 +801,30 @@ def copy_quick_result(text):
 def start_region_pick():
     """Giữ phím (mặc định Shift) hoặc phím tắt Dịch vùng màn hình: phủ mờ màn hình để kéo chọn vùng cần dịch.
     Chạy được từ mọi luồng; dịch được cả tài liệu không cho copy chữ (PDF khóa, PDF scan, ảnh...)."""
-    def begin():
-        if region_picker:
-            if quick_popup:
-                quick_popup.close()  # khung bản dịch cũ không được lọt vào ảnh chụp
-            region_picker.start(on_region_picked)
-    ui_call(begin)
+    ui_call(lambda: open_picker(on_region_picked))
+
+
+def open_picker(on_done, **kwargs):
+    """Phủ mờ màn hình để kéo chọn vùng (luồng giao diện). Trước đó dọn mọi thứ của lần trước: khung bản dịch,
+    cửa sổ vẽ, dòng báo "Đã chép ảnh" -- để lại thì chúng nằm dưới lớp phủ rồi mới biến mất khi bấm chuột
+    (màn hình chớp một cái) hoặc lọt vào ảnh mới."""
+    if not region_picker or getattr(region_picker, "active", False):
+        return
+    if quick_popup:
+        quick_popup.close()
+    annotate = sys.modules.get(f"{__package__}.annotate")  # chưa nạp: chưa từng mở cửa sổ vẽ nào
+    if annotate and annotate.close_all() and tk_root:
+        tk_root.update_idletasks()
+        tk_root.after(CLEAR_MS, lambda: region_picker.start(on_done, **kwargs))
+        return
+    region_picker.start(on_done, **kwargs)
 
 
 def start_snip(delay_ms=0):
     """Phím tắt / menu Chụp màn hình để vẽ: kéo chọn vùng, ảnh mở trong cửa sổ vẽ (khung, tròn, mũi tên...).
     Vẽ xong nhấn Ctrl+C rồi dán vào Zalo, email... Chạy được từ mọi luồng."""
     def begin():
-        if region_picker:
-            if quick_popup:
-                quick_popup.close()
-            region_picker.start(on_snip_picked, hint=SNIP_HINT)
+        open_picker(on_snip_picked, hint=SNIP_HINT)
     if delay_ms:
         ui_call(lambda: tk_root and tk_root.after(delay_ms, begin))  # chờ Bảng điều khiển ẩn khỏi màn hình
     else:

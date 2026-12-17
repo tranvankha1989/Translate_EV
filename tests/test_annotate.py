@@ -163,6 +163,72 @@ class SnipWiringTests(unittest.TestCase):
         self.assertEqual(toasts, [])
 
 
+class NewCaptureClearsOldTests(unittest.TestCase):
+    """Chụp lần nữa: cửa sổ vẽ và dòng báo của lần trước đóng hẳn trước khi phủ mờ (không chớp màn hình,
+    không lọt vào ảnh mới)."""
+
+    def setUp(self):
+        import tkinter as tk
+        self.root = tk.Tk()
+        self.root.withdraw()
+        self.addCleanup(self.root.destroy)
+        self.started = []
+        test = self
+
+        class Picker:
+            active = False
+
+            def start(self, on_done, hint=region.HINT):
+                test.started.append((on_done, hint))
+
+        for name, value in (("region_picker", Picker()), ("quick_popup", None), ("tk_root", self.root)):
+            patcher = patch.object(app, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _editor(self):
+        ed = annotate.Editor(self.root, Image.new("RGB", (300, 200), "white"), (100, 100, 400, 300),
+                             screen=(Image.new("RGB", (800, 600), "gray"), (0, 0)))
+        ed.show()
+        return ed
+
+    def _wait(self, ms):
+        end = self.root.tk.call("clock", "milliseconds") + ms
+        while self.root.tk.call("clock", "milliseconds") < end:
+            self.root.update()
+
+    def test_old_editor_and_toast_close_before_overlay(self):
+        ed = self._editor()
+        ed.copied = False  # đã vẽ mà chưa chép: chụp mới vẫn đóng, không hỏi (như bấm ra ngoài)
+        tip = annotate.toast(self.root, "Đã chép ảnh", 200, 200)
+        app.open_picker(app.on_snip_picked, hint=app.SNIP_HINT)
+        self.assertTrue(ed.closed)
+        self.assertFalse(tip.winfo_exists())
+        self.assertEqual(self.started, [])  # chờ cửa sổ cũ biến khỏi màn hình rồi mới phủ mờ
+        self._wait(app.CLEAR_MS + 80)
+        self.assertEqual(self.started, [(app.on_snip_picked, app.SNIP_HINT)])
+        self.assertFalse(annotate._open_editors or annotate._open_toasts)
+
+    def test_nothing_open_starts_overlay_at_once(self):
+        self._editor().close(ask=False)
+        app.open_picker(app.on_snip_picked, hint=app.SNIP_HINT)
+        self.assertEqual(self.started, [(app.on_snip_picked, app.SNIP_HINT)])
+
+    def test_editor_with_open_dialog_is_left_alone(self):
+        ed = self._editor()
+        ed._dialog_open = True
+        self.addCleanup(ed.close, False)
+        self.assertFalse(annotate.close_all())
+        self.assertFalse(ed.closed)
+        ed._dialog_open = False
+
+    def test_faded_toast_forgets_itself(self):
+        tip = annotate.toast(self.root, "x", 10, 10, duration=1)
+        self._wait(600)
+        self.assertFalse(tip.winfo_exists())
+        self.assertNotIn(tip, annotate._open_toasts)
+
+
 class CrosshairCursorTests(unittest.TestCase):
     def test_white_core_black_outline_clear_centre(self):
         image = cursors.crosshair_image(32)

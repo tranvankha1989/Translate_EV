@@ -1146,7 +1146,7 @@ class ControlPanel:
             "chuột); cọ (cọ tròn, bút dạ quang, thư pháp, phun sơn); 24 hình (mũi tên, sao, khung chú thích...) với "
             "viền liền / đứt và tô đặc / mờ; Màu 1 (nét, chữ), Màu 2 (tô), cỡ nét. Chọn rồi kéo chuột trên ảnh. "
             "Giữ Shift: hình vuông, tròn đều, đường thẳng góc. Cục tẩy: bấm vào nét vẽ nào thì xóa nét đó (cả chữ). "
-            "Ctrl+Z / Ctrl+Y: hoàn tác / làm lại. Esc hoặc bấm chuột ra ngoài khung: đóng ngay.\n"
+            "Ctrl+Z / Ctrl+Y: hoàn tác / làm lại. Esc, bấm chuột ra ngoài khung hoặc chụp ảnh mới: đóng ngay.\n"
             "Viết chữ (T): bấm vào ảnh rồi gõ (gõ tiếng Việt bình thường), Enter xuống dòng, Esc xong. Hàng thứ hai "
             "của thanh công cụ: chọn font, cỡ chữ (Tự động: cỡ vừa đọc theo khung hình, chữ dài tự thu nhỏ cho lọt "
             "trong ảnh), in đậm (Ctrl+B), nghiêng (Ctrl+I), gạch chân (Ctrl+U), gạch ngang, nền sau chữ; màu chữ "
