@@ -55,6 +55,7 @@ BRUSHES = (("pen", "Cọ tròn"), ("marker", "Bút dạ quang"), ("calligraphy",
            ("airbrush", "Bình phun sơn"))
 BRUSH_NAMES = dict(BRUSHES)
 BRUSH_KINDS = frozenset(BRUSH_NAMES) | {"pencil"}
+RESIZABLE = geo.BOX_KINDS | {"line", "arrow"}  # vẽ xong còn tay nắm để đổi cỡ, dời (như Paint)
 DRAW_TOOLS = frozenset(geo.NAMES) | BRUSH_KINDS  # công cụ vẽ ra một hình (chọn màu / nét khi đang tẩy: quay về)
 SHORTCUTS = {"r": "rect", "o": "ellipse", "l": "line", "a": "arrow", "k": "curve", "g": "polygon", "p": "pen",
              "h": "marker", "n": "pencil", "t": "text", "e": "eraser", "v": "move", "s": "select", "c": "crop",
@@ -80,6 +81,11 @@ OUTSIDE_POLL_MS = 40  # kiểm tra bấm chuột ra ngoài khung để đóng (n
 MIN_DRAG = 3  # điểm ảnh: kéo ngắn hơn coi như bấm nhầm, không vẽ
 SHIFT_MASK, CONTROL_MASK = 0x0001, 0x0004
 ERASE_RADIUS = 6  # điểm ảnh: tẩy bấm gần nét vẽ chừng này là trúng
+GRIP_SIZE = 7  # điểm ảnh: ô vuông tay nắm quanh hình vừa vẽ (kéo để đổi cỡ, như Paint)
+GRIP_REACH = 8  # điểm ảnh: bấm gần tay nắm / nét đường thẳng chừng này là trúng
+GRIP_CURSORS = {"nw": "size_nw_se", "se": "size_nw_se", "ne": "size_ne_sw", "sw": "size_ne_sw",
+                "n": "size_ns", "s": "size_ns", "w": "size_we", "e": "size_we",
+                "p0": "crosshair", "p1": "crosshair", "body": "fleur"}
 ERASER_CURSOR, MOVE_CURSOR, TEXT_CURSOR = "dotbox", "fleur", "xterm"
 BORDER = "#ffffff"  # viền mảnh quanh ảnh đã cắt
 BACKDROP_TINT, BACKDROP_DIM = "#0b0f14", 0.4  # nền kính mờ: làm tối chừng này
@@ -952,6 +958,8 @@ class Editor:
         self._move_from = None
         self._bar_pressed = None
         self.sel = None  # vùng chọn: box, mask, path (chọn tự do), float (điểm ảnh đã nhấc lên)
+        self.active = None  # hình vừa vẽ còn tay nắm (như Paint): kéo để đổi cỡ / dời, đổi màu, nét
+        self._grip = None  # đang kéo tay nắm: [tay nắm, điểm ban đầu, chỗ bấm, trạng thái trước, đã kéo chưa]
         self._sel_drag = self._sel_new = None
         self._crop_from = self._crop_to = None
         self._bg_erase_pts = None
@@ -1715,6 +1723,7 @@ class Editor:
 
     # ---------- lựa chọn ----------
     def set_tool(self, kind):
+        self._deactivate()
         if kind != "text":
             self._finish_text()
         if kind != self.tool:
@@ -1752,10 +1761,13 @@ class Editor:
             self._render_text(self.editing)
         if self.tool in ("eraser", "move", "bg_color", "bg_wand", "bg_eraser"):
             self.set_tool(self.last_draw_tool)
+        self._restyle_active(color=color)
         self._draw_bar()
 
     def set_color2(self, color):
         self.color2 = color
+        if self.active is not None and self.active[0].fill:
+            self._restyle_active(fill=color)
         self._draw_bar()
 
     def set_slot(self, slot):
@@ -1782,18 +1794,21 @@ class Editor:
         self.width_base = base
         if self.tool in ("eraser", "move", "text", "bg_color", "bg_wand"):
             self.set_tool(self.last_draw_tool)
+        self._restyle_active(width=base * self.u)
         self._draw_bar()
 
     def set_outline(self, value):
         self.outline = value
         if self.tool not in geo.NAMES:
             self.set_tool(self.last_draw_tool if self.last_draw_tool in geo.NAMES else "rect")
+        self._restyle_active(**self._paint_style(self.active[0].kind) if self.active else {})
         self._draw_bar()
 
     def set_fill(self, value):
         self.fill = value
         if self.tool not in geo.FILLABLE:
             self.set_tool(self.last_draw_tool if self.last_draw_tool in geo.FILLABLE else "rect")
+        self._restyle_active(**self._paint_style(self.active[0].kind) if self.active else {})
         self._draw_bar()
 
     def set_select_mode(self, mode):
@@ -1823,6 +1838,9 @@ class Editor:
             return
         keysym = getattr(event, "keysym", "")
         if keysym == "Delete":
+            if self.active is not None:
+                self.delete_active()
+                return
             self.delete_selection()
             return
         if keysym in ("Return", "KP_Enter"):
@@ -1972,17 +1990,26 @@ class Editor:
             shape.points.append(point)
             self._redraw_current()
             return
+        if self.active is not None:
+            grip = self.grip_at(*self._cpos(event))
+            if grip:
+                self._grip_start(grip, event)
+                return
+            self._deactivate()  # bấm ra ngoài hình vừa vẽ: chốt nó, vẽ hình mới
         self._finish_pending()
         self.current, self.bend = self._new_shape(tool, point), 0
         self._redraw_current()
 
+    def _paint_style(self, kind):
+        """Kiểu tô và viền theo thanh công cụ cho một hình loại kind."""
+        fill = self.color2 if kind in geo.FILLABLE and self.fill != "none" else ""
+        return {"fill": fill, "fill_alpha": SOFT_ALPHA if self.fill == "soft" else 255,
+                "dash": self.outline == "dash" and kind not in BRUSH_KINDS, "outline": self.outline != "none" or not fill}
+
     def _new_shape(self, kind, point):
         width = self.width_base * self.u
-        fill = self.color2 if kind in geo.FILLABLE and self.fill != "none" else ""
-        shape = Shape(kind, self.color, width, [point] if kind in BRUSH_KINDS else [point, point], fill=fill,
-                      fill_alpha=SOFT_ALPHA if self.fill == "soft" else 255,
-                      dash=self.outline == "dash" and kind not in BRUSH_KINDS,
-                      outline=self.outline != "none" or not fill)
+        shape = Shape(kind, self.color, width, [point] if kind in BRUSH_KINDS else [point, point],
+                      **self._paint_style(kind))
         if kind == "marker":
             shape.width = max(width * 3, 10 * self.u)
         elif kind == "calligraphy":
@@ -1994,6 +2021,9 @@ class Editor:
     def _drag(self, event):
         if self._move_from is not None:
             self._move_drag(event)
+            return
+        if self._grip is not None:
+            self._grip_drag(event)
             return
         if self.erasing:
             self._erase_at(*self._cpos(event))
@@ -2040,6 +2070,9 @@ class Editor:
         self._down = False
         if self._move_from is not None:
             self._move_end(event)
+            return
+        if self._grip is not None:
+            self._grip_end()
             return
         if self.erasing:
             self.erasing = False
@@ -2109,6 +2142,8 @@ class Editor:
         elif self.tool == "select" and not self._down:
             inside = self.sel is not None and self._in_sel((x / self.scale, y / self.scale))
             self._apply_cursor(MOVE_CURSOR if inside else self.draw_cursor)
+        elif self.active is not None and not self._down:
+            self._apply_cursor(GRIP_CURSORS.get(self.grip_at(x, y)))
 
     # ---------- hình đang vẽ ----------
     def _preview_items(self, shape):
@@ -2193,7 +2228,9 @@ class Editor:
         shape = self.current
         self._cancel_current()
         if shape is not None and not is_tiny(shape):
-            self._add_shape(shape)
+            entry = self._add_shape(shape)
+            if shape.kind in RESIZABLE:
+                self._activate(entry)
 
     def _close_polygon(self):
         shape = self.current
@@ -2217,6 +2254,175 @@ class Editor:
         entry = [shape, []]
         self.entries.append(entry)
         self._render_entry(entry)
+        return entry
+
+    # ---------- hình vừa vẽ: tay nắm đổi cỡ, dời, đổi màu / nét (như Paint) ----------
+    def _activate(self, entry):
+        self.active = entry
+        self._draw_grips()
+
+    def _deactivate(self):
+        """Chốt hình vừa vẽ: bỏ tay nắm (hình vẫn còn trên ảnh, hoàn tác được như cũ)."""
+        if self._grip is not None:
+            self._grip_end()
+        self.active = None
+        if hasattr(self, "canvas"):
+            self.canvas.delete("grip")
+            if not self.closed:
+                self._apply_cursor()
+
+    def _grip_points(self, shape):
+        """Các tay nắm trên ảnh hiển thị: {tên: (x, y)}. Hình kéo khung: 4 góc và 4 cạnh; đường thẳng: 2 đầu."""
+        s = self.scale
+        if shape.kind in ("line", "arrow"):
+            (x0, y0), (x1, y1) = shape.points[0], shape.points[-1]
+            return {"p0": (x0 * s, y0 * s), "p1": (x1 * s, y1 * s)}
+        left, top, right, bottom = self._grip_frame(shape)
+        mx, my = (left + right) / 2, (top + bottom) / 2
+        return {"nw": (left, top), "n": (mx, top), "ne": (right, top), "e": (right, my),
+                "se": (right, bottom), "s": (mx, bottom), "sw": (left, bottom), "w": (left, my)}
+
+    def _grip_frame(self, shape):
+        """Khung nét đứt quanh hình kéo khung (trên ảnh hiển thị): cách ra ngoài nét vẽ, tay nắm nằm trên khung."""
+        pad = shape.width * self.scale / 2 + 3 * self.u
+        left, top, right, bottom = [v * self.scale for v in _box(shape.points)]
+        return left - pad, top - pad, right + pad, bottom + pad
+
+    def _draw_grips(self):
+        c = self.canvas
+        c.delete("grip")
+        if self.active is None:
+            return
+        shape = self.active[0]
+        grips = self._grip_points(shape)
+        if shape.kind not in ("line", "arrow"):  # khung nét đứt quanh hình, cách ra ngoài nét vẽ
+            box = self._grip_frame(shape)
+            for color, dash in (("#ffffff", ()), ("#202124", (4, 3))):
+                c.create_rectangle(*box, outline=color, width=1, dash=dash, tags=("overlay", "grip"))
+        h = GRIP_SIZE * self.u / 2
+        for x, y in grips.values():
+            c.create_rectangle(x - h, y - h, x + h, y + h, fill="#ffffff", outline="#1a73e8", width=1,
+                               tags=("overlay", "grip"))
+
+    def grip_at(self, x, y):
+        """Tay nắm tại điểm (x, y) trên ảnh hiển thị: tên tay nắm, "body" (trong hình: kéo để dời) hoặc None."""
+        if self.active is None:
+            return None
+        shape = self.active[0]
+        reach = GRIP_SIZE * self.u / 2 + GRIP_REACH * self.u / 2
+        grips = self._grip_points(shape)
+        name = min(grips, key=lambda k: math.dist(grips[k], (x, y)))
+        if math.dist(grips[name], (x, y)) <= reach:
+            return name
+        if shape.kind in ("line", "arrow"):
+            (ax, ay), (bx, by) = grips["p0"], grips["p1"]
+            length2 = (bx - ax) ** 2 + (by - ay) ** 2
+            t = 0.0 if not length2 else max(0.0, min(1.0, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / length2))
+            near = math.dist((x, y), (ax + t * (bx - ax), ay + t * (by - ay)))
+            return "body" if near <= max(shape.width * self.scale / 2, GRIP_REACH * self.u) else None
+        left, top, right, bottom = self._grip_frame(shape)
+        return "body" if left <= x <= right and top <= y <= bottom else None
+
+    def _grip_start(self, grip, event):
+        x, y = self._cpos(event)
+        self._grip = [grip, list(self.active[0].points), (x / self.scale, y / self.scale), self._state(), False]
+
+    def _grip_drag(self, event):
+        grip, start_points, (sx, sy), before, moved = self._grip
+        entry = self.active
+        x, y = self._cpos(event)
+        x, y = x / self.scale, y / self.scale
+        if not moved:
+            if math.hypot(x - sx, y - sy) * self.scale < 2:
+                return
+            self._checkpoint(before)  # hoàn tác: về đúng hình trước khi kéo
+            entry[0] = copy.copy(entry[0])  # hình cũ nằm trong lịch sử hoàn tác: không sửa thẳng vào nó
+            entry[0].style = dict(entry[0].style)
+            self._grip[4] = True
+            for item in entry[1]:
+                self.canvas.itemconfigure(item, state="hidden")
+        shape = entry[0]
+        size, margin = self.image.size, shape.width / 2
+        if grip == "body":
+            xs, ys = [p[0] for p in start_points], [p[1] for p in start_points]
+            dx = min(max(x - sx, -min(xs)), size[0] - max(xs))  # dời cả hình, không lọt ra ngoài ảnh
+            dy = min(max(y - sy, -min(ys)), size[1] - max(ys))
+            shape.points = [(px + dx, py + dy) for px, py in start_points]
+        elif grip in ("p0", "p1"):
+            points = list(start_points)
+            index = 0 if grip == "p0" else -1
+            point = (start_points[index][0] + x - sx, start_points[index][1] + y - sy)
+            if event.state & SHIFT_MASK:
+                point = constrain(shape.kind, points[-1 - index], point)
+            points[index] = clamp_point(point, size, margin)
+            shape.points = points
+        else:  # góc / cạnh đi theo chuột (tính theo quãng đã kéo: bấm lệch tay nắm chút cũng không giật)
+            old = _box(start_points)
+            left, top, right, bottom = old
+            x, y = clamp_point((old[0 if "w" in grip else 2] + x - sx, old[1 if "n" in grip else 3] + y - sy),
+                               size, margin)
+            if "w" in grip:
+                left = x
+            if "e" in grip:
+                right = x
+            if "n" in grip:
+                top = y
+            if "s" in grip:
+                bottom = y
+            if event.state & SHIFT_MASK and len(grip) == 2:  # giữ Shift ở góc: giữ đúng tỉ lệ cũ
+                old_w, old_h = old[2] - old[0], old[3] - old[1]
+                if old_w > 0 and old_h > 0:
+                    fixed_x, fixed_y = (right if "w" in grip else left), (bottom if "n" in grip else top)
+                    ratio = max(abs(x - fixed_x) / old_w, abs(y - fixed_y) / old_h)
+                    nx = fixed_x + math.copysign(old_w * ratio, x - fixed_x or 1)
+                    ny = fixed_y + math.copysign(old_h * ratio, y - fixed_y or 1)
+                    nx, ny = clamp_point((nx, ny), size, margin)
+                    left, right = (nx, fixed_x) if "w" in grip else (fixed_x, nx)
+                    top, bottom = (ny, fixed_y) if "n" in grip else (fixed_y, ny)
+            shape.points = [(left, top), (right, bottom)]
+        self._delete_items(self.current_items)
+        self.current_items = self._preview_items(shape)
+        self._draw_grips()
+
+    def _grip_end(self):
+        grip, self._grip = self._grip, None
+        if grip is None or not grip[4]:
+            return
+        self._delete_items(self.current_items)
+        self.current_items = []
+        entry = self.active
+        for item in entry[1]:
+            self.canvas.itemconfigure(item, state="normal")
+        self._render_entry(entry)  # vẽ lại mịn, giữ nguyên lớp cũ
+        self._draw_grips()
+
+    def _restyle_active(self, **changes):
+        """Đổi màu, nét, kiểu tô / viền khi hình vừa vẽ còn tay nắm: áp luôn cho hình đó (như Paint)."""
+        entry = self.active
+        if entry is None or self._grip is not None:
+            return
+        shape = entry[0]
+        changes = {k: v for k, v in changes.items() if getattr(shape, k) != v}
+        if not changes:
+            return
+        self._checkpoint()
+        entry[0] = copy.copy(shape)
+        entry[0].style = dict(shape.style)
+        for name, value in changes.items():
+            setattr(entry[0], name, value)
+        self._render_entry(entry)
+        self._draw_grips()
+
+    def delete_active(self):
+        """Phím Delete khi hình vừa vẽ còn tay nắm: xóa hình đó."""
+        entry = self.active
+        if entry is None or self._grip is not None:
+            return
+        self._deactivate()
+        self._checkpoint()
+        self._delete_items(entry[1])
+        entry[1] = []
+        self.entries = [e for e in self.entries if e is not entry]
 
     # ---------- hình đã vẽ trên canvas ----------
     def _render_entry(self, entry):
@@ -2250,6 +2456,7 @@ class Editor:
             else:
                 self._render_entry(entry)
         self._draw_sel()
+        self._draw_grips()
         if self.current is not None:
             self._redraw_current()
 
@@ -2306,7 +2513,8 @@ class Editor:
     @property
     def _dragging(self):
         """Đang giữ chuột kéo một hình, tẩy, vùng chọn, khung cắt hay cọ tẩy nền."""
-        return self._down and (self.current is not None or self.erasing or self._sel_drag is not None
+        return self._down and (self.current is not None or self.erasing or self._grip is not None
+                               or self._sel_drag is not None
                                or self._sel_new is not None or self._crop_from is not None
                                or self._bg_erase_pts is not None)
 
@@ -2331,6 +2539,7 @@ class Editor:
         if self.current is not None:
             self._cancel_current()
             return
+        self._deactivate()
         self._cancel_crop()
         self._drop_selection()
         if self.history:
@@ -2342,6 +2551,7 @@ class Editor:
         if self.closed or self._dragging or not self.redo_stack:
             return
         self._cancel_current()
+        self._deactivate()
         self._drop_selection()
         self.history.append(self._state())
         self._restore(self.redo_stack.pop())
@@ -2372,6 +2582,7 @@ class Editor:
 
     def _set_image(self, image, shapes=()):
         """Thay ảnh (cắt, xoay, đổi cỡ, gộp hình vào ảnh...) và các hình vẽ trên nó."""
+        self._deactivate()
         resized = image.size != self.image.size
         self.image = image
         for entry in self.entries:
@@ -3051,6 +3262,7 @@ class Editor:
         """Chốt mọi thứ đang dở (chữ, đường cong, đa giác, vùng chọn) trước khi chép / lưu."""
         self._finish_text()
         self._finish_pending()
+        self._deactivate()
         self._cancel_crop()
         self._cancel_bg_erase()
         self._drop_selection()
@@ -3120,6 +3332,9 @@ class Editor:
                 self._cancel_current()
             else:
                 self._finish_pending()
+            return
+        if self.active is not None:  # hình vừa vẽ còn tay nắm: Esc chốt hình đó (như Paint)
+            self._deactivate()
             return
         if self._crop_from is not None:
             self._cancel_crop()

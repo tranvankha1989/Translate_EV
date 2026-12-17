@@ -181,6 +181,7 @@ class DrawingTests(EditorCase):
     def test_undo_redo(self):
         ed = self.ed
         drag(ed, (120, 120), (200, 180))
+        ed._deactivate()  # chốt hình đầu (còn tay nắm thì kéo trong hình là dời nó)
         drag(ed, (130, 130), (210, 190))
         ed.undo()
         self.assertEqual(len(ed.shapes), 1)
@@ -292,6 +293,7 @@ class FillPickZoomTests(EditorCase):
     def test_zoom_in_out_and_drawing_stays_in_image_pixels(self):
         ed = self.ed
         drag(ed, (100, 100), (200, 150))
+        ed._deactivate()
         ed.zoom_in()
         self.assertEqual(ed.scale, 1.5)
         ed.zoom_in()
@@ -342,3 +344,111 @@ class FillPickZoomTests(EditorCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ResizeHandleTests(EditorCase):
+    """Vẽ xong hình còn tay nắm như Paint: kéo góc / cạnh đổi cỡ, kéo trong hình để dời, đổi màu / nét áp luôn."""
+
+    def test_new_box_shape_gets_eight_grips_and_line_two(self):
+        ed = self.ed
+        drag(ed, (100, 100), (200, 160))
+        self.assertIs(ed.active, ed.entries[-1])
+        self.assertEqual(len(ed.canvas.find_withtag("grip")), 8 + 2)  # 8 tay nắm + khung nét đứt (2 lớp)
+        ed.set_tool("arrow")
+        self.assertIsNone(ed.active)
+        self.assertEqual(ed.canvas.find_withtag("grip"), ())
+        drag(ed, (50, 50), (150, 50))
+        self.assertEqual(sorted(ed._grip_points(ed.active[0])), ["p0", "p1"])
+
+    def test_drag_corner_and_edge_resizes(self):
+        ed = self.ed
+        drag(ed, (100, 100), (200, 160))
+        x, y = ed._grip_points(ed.active[0])["se"]
+        self.assertGreater(x, 200)  # tay nắm nằm trên khung nét đứt, ngoài nét vẽ
+        self.assertEqual(ed.grip_at(x, y), "se")
+        self.assertEqual(ed.grip_at(200, 160), "se")  # bấm lệch chút vẫn trúng
+        drag(ed, (x, y), (x + 50, y + 30))
+        self.assertEqual(ed.shapes[-1].points, [(100, 100), (250, 190)])
+        x, y = ed._grip_points(ed.active[0])["n"]
+        drag(ed, (x, y), (x, y - 20))  # cạnh trên: chỉ đổi chiều cao
+        self.assertEqual(ed.shapes[-1].points, [(100, 80), (250, 190)])
+        self.assertEqual(len(ed.shapes), 1)
+        self.assertIs(ed.active, ed.entries[-1])
+
+    def test_shift_corner_keeps_ratio(self):
+        ed = self.ed
+        drag(ed, (100, 100), (200, 150))
+        drag(ed, (200, 150), (260, 160), state=annotate.SHIFT_MASK)
+        (x0, y0), (x1, y1) = ed.shapes[-1].points
+        self.assertAlmostEqual((x1 - x0) / (y1 - y0), 2.0)
+        self.assertEqual((x0, y0), (100, 100))
+
+    def test_drag_inside_moves_and_stays_in_image(self):
+        ed = self.ed
+        drag(ed, (100, 100), (200, 160))
+        self.assertEqual(ed.grip_at(150, 130), "body")
+        drag(ed, (150, 130), (170, 140))
+        self.assertEqual(ed.shapes[-1].points, [(120, 110), (220, 170)])
+        drag(ed, (150, 130), (1000, 1000))  # kéo lố: dừng ở mép ảnh
+        (x0, y0), (x1, y1) = ed.shapes[-1].points
+        self.assertEqual((x1, y1), ed.image.size)
+
+    def test_line_endpoint_moves(self):
+        ed = self.ed
+        ed.set_tool("line")
+        drag(ed, (50, 50), (150, 50))
+        drag(ed, (150, 50), (150, 120))
+        self.assertEqual(ed.shapes[-1].points[-1], (150, 120))
+        self.assertEqual(ed.shapes[-1].points[0], (50, 50))
+
+    def test_click_outside_commits_and_draws_new(self):
+        ed = self.ed
+        drag(ed, (100, 100), (150, 150))
+        drag(ed, (200, 30), (260, 80))
+        self.assertEqual(len(ed.shapes), 2)
+        self.assertIs(ed.active, ed.entries[-1])
+
+    def test_resize_undoes_in_one_step_and_history_is_untouched(self):
+        ed = self.ed
+        drag(ed, (100, 100), (200, 160))
+        drawn = ed.shapes[-1]
+        drag(ed, (200, 160), (260, 190))
+        self.assertIsNot(ed.shapes[-1], drawn)
+        self.assertEqual(drawn.points, [(100, 100), (200, 160)])  # hình trong lịch sử không bị sửa
+        ed.undo()
+        self.assertEqual(ed.shapes[-1].points, [(100, 100), (200, 160)])
+        ed.redo()
+        self.assertEqual(ed.shapes[-1].points, [(100, 100), (260, 190)])
+
+    def test_colour_width_fill_apply_to_active_shape(self):
+        ed = self.ed
+        drag(ed, (100, 100), (200, 160))
+        ed.set_color("#00ff00")
+        ed.set_width(8)
+        ed.set_fill("solid")
+        shape = ed.shapes[-1]
+        self.assertEqual((shape.color, shape.width, shape.fill), ("#00ff00", 8 * ed.u, ed.color2))
+        ed.undo()
+        self.assertEqual(ed.shapes[-1].fill, "")
+        ed._deactivate()
+        ed.set_color("#0000ff")  # đã chốt: không đổi hình cũ nữa
+        self.assertNotEqual(ed.shapes[-1].color, "#0000ff")
+
+    def test_delete_key_and_escape(self):
+        ed = self.ed
+        drag(ed, (100, 100), (200, 160))
+        ed._shortcut(type("K", (), {"state": 0, "keysym": "Delete", "char": ""})())
+        self.assertEqual(ed.shapes, [])
+        self.assertIsNone(ed.active)
+        drag(ed, (100, 100), (200, 160))
+        ed._escape()  # Esc lần đầu: chốt hình, không đóng cửa sổ
+        self.assertIsNone(ed.active)
+        self.assertFalse(ed.closed)
+        self.assertEqual(len(ed.shapes), 1)
+
+    def test_copied_image_has_no_grips(self):
+        ed = self.ed
+        drag(ed, (100, 100), (200, 160))
+        ed._settle()
+        self.assertIsNone(ed.active)
+        self.assertEqual(ed.canvas.find_withtag("grip"), ())
