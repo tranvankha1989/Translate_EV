@@ -1003,11 +1003,50 @@ def apply_autostart(enabled, *, force=False):
                     winreg.DeleteValue(key, RUN_VALUE)
                 return
             wanted = startup_command()
+            if getattr(sys, "frozen", False):
+                remove_startup_shortcuts(sys.executable)
             if current == wanted or (current and not force and _command_is_valid(current)):
                 return
             winreg.SetValueEx(key, RUN_VALUE, 0, winreg.REG_SZ, wanted)
     except OSError as e:
         log(f"Không đặt được khởi động cùng Windows: {e!r}")
+
+
+def startup_folder():
+    """Thư mục Startup của tài khoản (shell:startup): Windows mở mọi lối tắt trong đó lúc đăng nhập."""
+    return os.path.join(os.environ.get("APPDATA", ""), "Microsoft", "Windows", "Start Menu", "Programs", "Startup")
+
+
+def _shortcut_points_to(path, exe):
+    """File .lnk có trỏ tới exe không (đường dẫn đích nằm trong file, dạng ANSI hoặc UTF-16)."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read(65536).lower()
+    except OSError:
+        return False
+    exe = os.path.normcase(os.path.abspath(exe))
+    return any(exe.encode(codec, "ignore").lower() in data for codec in ("mbcs", "utf-16-le"))
+
+
+def remove_startup_shortcuts(exe):
+    """Bỏ lối tắt tới app trong thư mục Startup khi đã bật "Khởi động cùng Windows".
+
+    Có cả lối tắt đó lẫn mục Run thì Windows mở app hai lần: lần sau thấy app đang chạy nên nhờ bản
+    đang chạy mở Bảng điều khiển, thành ra mỗi lần bật máy bảng tự hiện thay vì chỉ nằm ở khay.
+    """
+    folder = startup_folder()
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return
+    for name in names:
+        path = os.path.join(folder, name)
+        if name.lower().endswith(".lnk") and _shortcut_points_to(path, exe):
+            try:
+                os.remove(path)
+                log(f"Khởi động cùng Windows: bỏ lối tắt trùng trong thư mục Startup ({name})")
+            except OSError as e:
+                log(f"Không bỏ được lối tắt trùng trong thư mục Startup ({name}): {e!r}")
 
 
 def set_dpi_awareness():

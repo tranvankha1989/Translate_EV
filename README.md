@@ -25,7 +25,7 @@ Copy một lần vẫn là copy bình thường.
 - Icon khay hiện chế độ (`A` / `V` / `E` / `–`) và tiến độ dịch tô màu từ trên xuống; hiện 100% khi bản dịch đã vào clipboard.
 - Con trỏ chuột hiện vòng xoay trong lúc đang dịch / sửa chính tả, xong thì trở lại bình thường. Đổi kiểu (vòng xoay, mũi tên kèm vòng xoay, không đổi) ở Mở rộng → **Khác**. App dùng đúng bộ và cỡ con trỏ của từng máy, luôn tự trả lại con trỏ sau tối đa 60 giây, khi thoát và khi mở lại sau lần bị tắt ngang.
 - Phím tắt toàn cục, đổi được trong Bảng điều khiển.
-- Tự chạy cùng Windows (bật/tắt trong Bảng điều khiển), không cần quyền Administrator.
+- Tự chạy cùng Windows (bật/tắt trong Bảng điều khiển), không cần quyền Administrator. Khi bật máy, app chỉ nằm ở khay, không mở Bảng điều khiển (trừ khi bật *Hiện bảng điều khiển khi khởi động*). Nếu thư mục Startup của Windows có thêm lối tắt tới app, app tự bỏ lối tắt đó để không bị mở hai lần.
 
 ## Cách dùng bản EXE
 

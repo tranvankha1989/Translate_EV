@@ -243,5 +243,38 @@ class AutostartRemovalTests(unittest.TestCase):
                 self.assertEqual(exists, not removed, command)
 
 
+class StartupShortcutTests(unittest.TestCase):
+    """Bật máy: lối tắt trong thư mục Startup + mục Run mở app hai lần, Bảng điều khiển tự hiện."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.exe = r"C:\Program Files\Translate Vietnam\TranslateVietnam.exe"
+
+    def shortcut(self, name, target, codec):
+        path = os.path.join(self.tmp, name)
+        with open(path, "wb") as f:
+            f.write(b"L\x00\x00\x00header" + target.encode(codec) + b"\x00tail")
+        return path
+
+    def test_removes_only_shortcuts_to_this_app(self):
+        from translate_vietnam import app
+        ours = self.shortcut("Translate Vietnam.lnk", self.exe, "mbcs")
+        ours_wide = self.shortcut("TV copy.lnk", self.exe.upper(), "utf-16-le")
+        other = self.shortcut("Zalo.lnk", r"C:\Users\me\Zalo\Zalo.exe", "mbcs")
+        note = self.shortcut("readme.txt", self.exe, "mbcs")
+        with patch.object(app, "startup_folder", return_value=self.tmp), patch.object(app, "log"):
+            app.remove_startup_shortcuts(self.exe)
+        self.assertFalse(os.path.exists(ours))
+        self.assertFalse(os.path.exists(ours_wide))
+        self.assertTrue(os.path.exists(other))
+        self.assertTrue(os.path.exists(note))
+
+    def test_missing_folder_is_ignored(self):
+        from translate_vietnam import app
+        with patch.object(app, "startup_folder", return_value=os.path.join(self.tmp, "none")):
+            app.remove_startup_shortcuts(self.exe)
+
+
 if __name__ == "__main__":
     unittest.main()
