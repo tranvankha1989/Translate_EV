@@ -1,5 +1,6 @@
 """Dịch vùng màn hình (giữ Shift): nhận biết giữ Shift, vị trí khung, dịch ảnh, luồng trong app."""
 import base64
+import hashlib
 import io
 import json
 import os
@@ -379,6 +380,47 @@ class TranslateImageTests(unittest.TestCase):
         instruction = body["systemInstruction"]["parts"][0]["text"]
         self.assertIn("Kỹ thuật máy in công nghiệp", instruction)
         self.assertIn("otherwise translate it into Vietnamese", instruction)
+
+    def test_source_line_is_removed(self):
+        session = FakeSession(gemini_ok("SOURCE: en\nKiểm tra đầu in."))
+        with patch.object(translator, "_session", return_value=session):
+            self.assertEqual(translator.translate_image(b"PNGDATA", ocr=self.no_ocr), "Kiểm tra đầu in.")
+        instruction = session.calls[0][1]["json"]["systemInstruction"]["parts"][0]["text"]
+        self.assertIn("SOURCE: en", instruction)
+
+    def test_vietnamese_image_translated_to_english_is_kept(self):
+        session = FakeSession(gemini_ok("**SOURCE:** vi\nCheck the printhead."))
+        with patch.object(translator, "_session", return_value=session):
+            self.assertEqual(translator.translate_image(b"PNGDATA", ocr=self.no_ocr), "Check the printhead.")
+        self.assertEqual(len(session.calls), 1)
+
+    def test_english_image_returned_untranslated_is_translated_again(self):
+        # Lỗi người dùng gặp: chụp chữ tiếng Anh, Gemini chỉ chép lại tiếng Anh; phải chụp lần hai mới ra tiếng Việt.
+        session = FakeSession(gemini_ok("SOURCE: en\nClean the nozzle."), gemini_ok("Vệ sinh đầu phun."))
+        with patch.object(translator, "_session", return_value=session), \
+                patch.object(translator, "_google_cached", side_effect=AssertionError("no Google")):
+            self.assertEqual(translator.translate_image(b"PNGDATA", ocr=self.no_ocr), "Vệ sinh đầu phun.")
+        self.assertEqual(len(session.calls), 2)
+        second = session.calls[1][1]["json"]
+        self.assertIn("into Vietnamese", second["systemInstruction"]["parts"][0]["text"])
+        self.assertIn("Clean the nozzle.", second["contents"][0]["parts"][0]["text"])
+        self.assertNotIn((translator.IMAGE_PROMPT, ("image", hashlib.sha1(b"PNGDATA").hexdigest(),
+                                                    translator.gemini_domain), translator.gemini_model),
+                         translator._gemini_cache)
+
+    def test_vietnamese_image_returned_untranslated_is_translated_again(self):
+        session = FakeSession(gemini_ok("SOURCE: vi\nKiểm tra áp suất mực"), gemini_ok("Check the ink pressure"))
+        with patch.object(translator, "_session", return_value=session), \
+                patch.object(translator, "_google_cached", side_effect=AssertionError("no Google")):
+            self.assertEqual(translator.translate_image(b"PNGDATA", ocr=self.no_ocr), "Check the ink pressure")
+        self.assertIn("into English", session.calls[1][1]["json"]["systemInstruction"]["parts"][0]["text"])
+
+    def test_untranslated_image_falls_back_to_google(self):
+        quota = FakeResponse(429, {"error": {"code": 429, "message": "Quota exceeded"}})
+        session = FakeSession(gemini_ok("SOURCE: en\nClean the nozzle."), quota)
+        with patch.object(translator, "_session", return_value=session), \
+                patch.object(translator, "_google_cached", side_effect=lambda c, t: (f"google-{t}:{c}", "en")):
+            self.assertEqual(translator.translate_image(b"PNGDATA", ocr=self.no_ocr), "google-vi:Clean the nozzle.")
 
     def test_no_text_in_image(self):
         with patch.object(translator, "_session", return_value=FakeSession(gemini_ok("NO_TEXT"))):

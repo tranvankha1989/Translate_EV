@@ -18,6 +18,7 @@ Copy một lần vẫn là copy bình thường.
 - Chế độ cố định **Sang tiếng Việt** / **Sang tiếng Anh**, và **Tắt** để copy bình thường.
 - **Dịch theo lĩnh vực bằng AI Gemini** (tùy chọn): nhập API key Gemini và chọn lĩnh vực (mặc định *Kỹ thuật máy in công nghiệp*) để bản dịch dùng đúng thuật ngữ chuyên ngành. Không có key thì dùng Google Dịch.
 - Tự chuyển dịch vụ: Gemini hết lượt miễn phí hoặc lỗi → Google Dịch → MyMemory.
+- Gemini trả lại nguyên văn chưa dịch (cần tiếng Việt mà vẫn ra tiếng Anh, hoặc ngược lại): app gửi lại một lần với chỉ dẫn rõ hơn, vẫn chưa dịch thì chuyển sang Google Dịch.
 - Dịch nhanh hơn: lúc mở app, ứng dụng kiểm tra sẵn API key và model Gemini, mở sẵn kết nối và giữ kết nối luôn mở, nên mỗi lần dịch không phải nối lại máy chủ (việc kiểm tra và giữ kết nối không tốn lượt Gemini).
 - Chống chậm bất thường: Gemini thỉnh thoảng trả lời rất chậm hoặc báo bận. Khi sau khoảng 2 giây chưa có kết quả, hoặc gặp lỗi tạm thời, app gửi thêm ngay một yêu cầu song song và lấy kết quả về trước (chỉ tốn thêm lượt trong những lần chậm đó). Lỗi và lần chậm được ghi vào nhật ký (không ghi nội dung).
 - **Bảo vệ dữ liệu**: không gửi đi dịch nội dung từ trình quản lý mật khẩu, chuỗi giống mật khẩu / mã token / URL / đường dẫn / email, và nội dung copy từ các app trong danh sách loại trừ.
@@ -53,6 +54,7 @@ Cài không hỏi (cho quản trị viên): `TranslateVietnam.exe --install-to "
 - Dùng được cho mọi thứ hiện trên màn hình: PDF không cho copy, PDF scan, ảnh, phần mềm, video...
 - Gemini đọc chữ trong ảnh và dịch trong một lượt (cần API key Gemini). Không có key, Gemini hết lượt hoặc lỗi: bộ đọc chữ có sẵn của Windows đọc ảnh rồi Google Dịch / MyMemory dịch (chất lượng thấp hơn; Windows chỉ đọc được ngôn ngữ có gói OCR trên máy, thường là tiếng Anh).
 - Chiều dịch tự nhận: tiếng Việt → tiếng Anh, ngôn ngữ khác → tiếng Việt. Dùng được cả khi đang tắt dịch clipboard. Không đụng tới clipboard.
+- Gemini thỉnh thoảng chỉ đọc chữ trong ảnh mà không dịch (chữ tiếng Anh vẫn ra tiếng Anh). App tự nhận ra và dịch lại đoạn chữ đó ngay, không phải chụp lại.
 - Để không bật nhầm: khung chỉ hiện khi giữ **riêng** Shift. Có bấm phím khác (gõ chữ hoa, Shift+mũi tên để bôi đen, Ctrl+Shift của bộ gõ...), bấm chuột (Shift+bấm để bôi đen) hay lăn chuột trong lúc giữ thì không hiện.
 - Bật / tắt ở ô *Giữ phím để chọn vùng màn hình cần dịch* ở phần **Dịch hình ảnh** của Bảng điều khiển. Cũng ở đó: *Phím giữ* (Shift, Shift phải, Ctrl, Ctrl phải, Space, hoặc *Tùy chỉnh (tự ghi phím)…*: bấm và giữ một phím hoặc tổ hợp phím bất kỳ như `Alt`, `Ctrl+Alt`, `F8`, `Caps Lock` rồi bấm **Lưu**; mặc định Shift) và *Thời gian giữ* (0,3 – 2 giây; mặc định 0,6 giây). Muốn dùng phím tắt thay vì giữ phím: Mở rộng → **Phím tắt** → *Dịch vùng màn hình*.
 - Phím giữ là Space hoặc có phím chữ / phím chức năng (ví dụ `F8`, `Ctrl+Q`) cũng như vậy: nhấn nhanh vẫn dùng phím đó bình thường (phím được gõ lúc nhả ra). Phím tự ghi có Alt hoặc Win thì nhả ra không mở menu / menu Start. Không dùng được phím Win giữ riêng.

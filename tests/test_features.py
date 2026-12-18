@@ -213,6 +213,18 @@ class GeminiTests(unittest.TestCase):
         self.assertNotIn((chat, ("translate", "en", translator.gemini_domain), translator.gemini_model),
                          translator._gemini_cache)
 
+    def test_untranslated_english_is_sent_again(self):
+        text = "Check the ink pressure before starting the printer."
+        vietnamese = "Kiểm tra áp suất mực trước khi khởi động máy in."
+        session = FakeSession(gemini_ok(text), gemini_ok(vietnamese))
+        with patch.object(translator, "_session", return_value=session), \
+                patch.object(translator, "_google_cached", side_effect=AssertionError("no Google")):
+            self.assertEqual(translator.translate(text, "auto"), vietnamese)
+            self.assertEqual(translator.translate(text, "auto"), vietnamese)  # nhớ bản đã dịch, không gọi lại
+        self.assertEqual(len(session.calls), 2)
+        retry_instruction = session.calls[1][1]["json"]["systemInstruction"]["parts"][0]["text"]
+        self.assertIn("NOT Vietnamese yet", retry_instruction)
+
     def test_english_with_vietnamese_names_is_not_untranslated(self):
         self.assertFalse(translator._looks_untranslated(
             "Gửi anh Nguyễn Đức Thắng", "To Mr. Nguyễn Đức Thắng", "en"))
@@ -220,6 +232,10 @@ class GeminiTests(unittest.TestCase):
         self.assertFalse(translator._looks_untranslated("Xin chào", "Xin chào", "vi"))
         self.assertTrue(translator._looks_untranslated(
             "A @Anh Tú còn a e nào chưa có việc", "@Anh Tú còn a e nào chưa có việc", "en"))
+        self.assertTrue(translator._looks_untranslated("Settings", "Settings", "vi"))
+        self.assertFalse(translator._looks_untranslated("E-102 / 24V", "E-102 / 24V", "vi"))  # chỉ có mã, số
+        self.assertFalse(translator._looks_untranslated(
+            "Replace the Videojet 1580 filter", "Thay lọc của Videojet 1580", "vi"))
 
     def test_auto_model_uses_latest_alias(self):
         translator.configure(gemini_model="auto")
