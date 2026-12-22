@@ -276,5 +276,59 @@ class StartupShortcutTests(unittest.TestCase):
             app.remove_startup_shortcuts(self.exe)
 
 
+class TrayIconTests(unittest.TestCase):
+    """Windows 11 giấu icon mới vào mục ẩn: app đưa icon của nó ra khay nếu người dùng chưa chọn."""
+    KEY = r"Software\TranslateVietnamTest\NotifyIconSettings"
+
+    def setUp(self):
+        self.addCleanup(self.cleanup)
+        self.exe = os.path.join(os.environ["ProgramFiles"], "Translate Vietnam", "TranslateVietnam.exe")
+
+    def cleanup(self):
+        for sub in ("1", "2", ""):
+            try:
+                winreg.DeleteKey(winreg.HKEY_CURRENT_USER, self.KEY + ("\\" + sub if sub else ""))
+            except OSError:
+                pass
+        delete_test_key()
+
+    def add_entry(self, name, path, promoted=None):
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, self.KEY + "\\" + name) as key:
+            winreg.SetValueEx(key, "ExecutablePath", 0, winreg.REG_SZ, path)
+            if promoted is not None:
+                winreg.SetValueEx(key, "IsPromoted", 0, winreg.REG_DWORD, promoted)
+
+    def promoted(self, name):
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, self.KEY + "\\" + name) as key:
+            try:
+                return winreg.QueryValueEx(key, "IsPromoted")[0]
+            except FileNotFoundError:
+                return None
+
+    def test_known_folder_path_is_expanded(self):
+        path = r"{6D809377-6AF0-444B-8957-A3773F02200E}\Translate Vietnam\TranslateVietnam.exe"
+        self.assertTrue(installer.same_path(installer.expand_known_folder(path), self.exe))
+        self.assertEqual(installer.expand_known_folder(r"C:\a\b.exe"), r"C:\a\b.exe")
+
+    def test_hidden_icon_is_promoted_and_others_left_alone(self):
+        self.add_entry("1", r"C:\Other\other.exe")
+        self.add_entry("2", r"{6D809377-6AF0-444B-8957-A3773F02200E}\Translate Vietnam\TranslateVietnam.exe")
+        self.assertTrue(installer.promote_tray_icon(self.exe, self.KEY))
+        self.assertEqual(self.promoted("2"), 1)
+        self.assertIsNone(self.promoted("1"))
+
+    def test_user_choice_is_kept(self):
+        self.add_entry("2", self.exe, promoted=0)
+        self.assertFalse(installer.promote_tray_icon(self.exe, self.KEY))
+        self.assertEqual(self.promoted("2"), 0)
+
+    def test_entry_not_written_yet(self):
+        self.add_entry("1", r"C:\Other\other.exe")
+        self.assertIsNone(installer.promote_tray_icon(self.exe, self.KEY))
+
+    def test_no_settings_key(self):
+        self.assertFalse(installer.promote_tray_icon(self.exe, self.KEY + r"\missing"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1488,8 +1488,29 @@ def build_menu():
     )
 
 
+def show_tray_icon_outside(attempts=20, delay=1.5):
+    """Windows 11 giấu icon mới vào mục ẩn (^): đưa icon của app ra khay (xem installer.promote_tray_icon).
+
+    Windows ghi mục của icon vài giây sau khi icon hiện, nên thử lại một lúc.
+    """
+    if not getattr(sys, "frozen", False):
+        return  # bản chạy từ mã nguồn là python.exe: không đụng tới icon của các app Python khác
+    for _ in range(attempts):
+        try:
+            done = installer.promote_tray_icon(sys.executable)
+        except OSError as e:
+            log(f"Không đưa được icon ra khay: {e!r}")
+            return
+        if done is not None:
+            if done:
+                log("Đưa icon ra khay (Windows 11 đang giấu nó trong mục ẩn)")
+            return
+        time.sleep(delay)
+
+
 def on_ready(icon_, hotkey_errors, updated_to=None, installed=False):
     icon_.visible = True
+    threading.Thread(target=show_tray_icon_outside, daemon=True).start()
     threading.Thread(target=message_listener, daemon=True).start()
     threading.Thread(target=watcher, daemon=True).start()
     threading.Thread(target=gemini_keeper, daemon=True).start()

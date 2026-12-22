@@ -156,6 +156,68 @@ def remove_shortcuts(exe):
             pass
 
 
+# ------------------------------------------------------------------ icon ngoài khay (Windows 11)
+
+NOTIFY_ICON_KEY = r"Control Panel\NotifyIconSettings"
+
+
+def expand_known_folder(path):
+    """Windows ghi đường dẫn exe dạng "{GUID thư mục}\\Translate Vietnam\\TranslateVietnam.exe"."""
+    if not (path.startswith("{") and len(path) > 38 and path[37] == "}"):
+        return path
+    try:
+        folder_id = _guid(path[1:37])
+    except ValueError:
+        return path
+    result = ctypes.c_wchar_p()
+    shell32 = ctypes.windll.shell32
+    shell32.SHGetKnownFolderPath.argtypes = [ctypes.POINTER(_GUID), wintypes.DWORD, wintypes.HANDLE,
+                                             ctypes.POINTER(ctypes.c_wchar_p)]
+    shell32.SHGetKnownFolderPath.restype = ctypes.HRESULT
+    try:
+        shell32.SHGetKnownFolderPath(ctypes.byref(folder_id), 0, None, ctypes.byref(result))
+        return result.value + path[38:]
+    except OSError:
+        return path
+    finally:
+        if result:
+            ctypes.windll.ole32.CoTaskMemFree(result)
+
+
+def promote_tray_icon(exe, key_path=NOTIFY_ICON_KEY):
+    """Windows 11 giấu icon mới vào mục ẩn (nút ^), nên người dùng tưởng app không chạy.
+
+    Đưa icon của app ra khay khi người dùng chưa từng chọn (chưa có IsPromoted). Ai đã tự giấu
+    icon trong Settings → Taskbar thì Windows ghi IsPromoted = 0 và app giữ nguyên lựa chọn đó.
+    Trả về True nếu vừa đưa ra, False nếu không cần, None nếu Windows chưa ghi mục của icon.
+    """
+    try:
+        root = winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path)
+    except OSError:
+        return False  # Windows 10: không có mục này, icon do người dùng tự kéo ra
+    with root:
+        index = 0
+        while True:
+            try:
+                name = winreg.EnumKey(root, index)
+            except OSError:
+                return None
+            index += 1
+            try:
+                with winreg.OpenKey(root, name, 0, winreg.KEY_QUERY_VALUE | winreg.KEY_SET_VALUE) as key:
+                    path = winreg.QueryValueEx(key, "ExecutablePath")[0]
+                    if not same_path(expand_known_folder(path), exe):
+                        continue
+                    try:
+                        winreg.QueryValueEx(key, "IsPromoted")
+                        return False
+                    except FileNotFoundError:
+                        winreg.SetValueEx(key, "IsPromoted", 0, winreg.REG_DWORD, 1)
+                        return True
+            except OSError:
+                continue
+
+
 # ------------------------------------------------------------------ mục gỡ cài đặt (Settings → Apps)
 
 def _read_value(name, key_path=None):
