@@ -187,8 +187,9 @@ def expand_known_folder(path):
 def promote_tray_icon(exe, key_path=NOTIFY_ICON_KEY):
     """Windows 11 giấu icon mới vào mục ẩn (nút ^), nên người dùng tưởng app không chạy.
 
-    Đưa icon của app ra khay khi người dùng chưa từng chọn (chưa có IsPromoted). Ai đã tự giấu
-    icon trong Settings → Taskbar thì Windows ghi IsPromoted = 0 và app giữ nguyên lựa chọn đó.
+    Đưa icon của app ra khay (IsPromoted = 1). Windows tự ghi IsPromoted = 0 cả khi người dùng
+    chưa chọn gì, nên không coi số 0 là lựa chọn của người dùng; app chỉ gọi hàm này một lần
+    cho mỗi exe (cài đặt tray_icon_shown_for), sau đó người dùng tự giấu thì giữ nguyên.
     Trả về True nếu vừa đưa ra, False nếu không cần, None nếu Windows chưa ghi mục của icon.
     """
     try:
@@ -209,11 +210,12 @@ def promote_tray_icon(exe, key_path=NOTIFY_ICON_KEY):
                     if not same_path(expand_known_folder(path), exe):
                         continue
                     try:
-                        winreg.QueryValueEx(key, "IsPromoted")
-                        return False
+                        if winreg.QueryValueEx(key, "IsPromoted")[0] == 1:
+                            return False
                     except FileNotFoundError:
-                        winreg.SetValueEx(key, "IsPromoted", 0, winreg.REG_DWORD, 1)
-                        return True
+                        pass
+                    winreg.SetValueEx(key, "IsPromoted", 0, winreg.REG_DWORD, 1)
+                    return True
             except OSError:
                 continue
 

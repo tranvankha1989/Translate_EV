@@ -317,10 +317,47 @@ class TrayIconTests(unittest.TestCase):
         self.assertEqual(self.promoted("2"), 1)
         self.assertIsNone(self.promoted("1"))
 
-    def test_user_choice_is_kept(self):
+    def test_hidden_by_windows_is_promoted(self):
+        # Windows tự ghi IsPromoted = 0 cả khi người dùng chưa chọn gì
         self.add_entry("2", self.exe, promoted=0)
+        self.assertTrue(installer.promote_tray_icon(self.exe, self.KEY))
+        self.assertEqual(self.promoted("2"), 1)
+
+    def test_already_shown(self):
+        self.add_entry("2", self.exe, promoted=1)
         self.assertFalse(installer.promote_tray_icon(self.exe, self.KEY))
-        self.assertEqual(self.promoted("2"), 0)
+
+    def run_app_once(self, settings_path, result):
+        from translate_vietnam import app
+        settings = config.Settings(settings_path)
+        calls = []
+
+        def promote(exe):
+            calls.append(exe)
+            return result
+
+        with patch.object(app, "settings", settings), patch.object(sys, "frozen", True, create=True), \
+                patch.object(sys, "executable", self.exe), \
+                patch.object(installer, "promote_tray_icon", side_effect=promote), \
+                patch.object(app, "log"):
+            app.show_tray_icon_outside(attempts=3, delay=0)
+        return calls, settings
+
+    def test_app_shows_icon_once_per_exe(self):
+        path = os.path.join(tempfile.mkdtemp(), "config.json")
+        self.addCleanup(shutil.rmtree, os.path.dirname(path), ignore_errors=True)
+        calls, settings = self.run_app_once(path, True)
+        self.assertEqual(calls, [self.exe])
+        self.assertEqual(settings["tray_icon_shown_for"], self.exe)
+        calls, _ = self.run_app_once(path, True)
+        self.assertEqual(calls, [])  # lần sau người dùng tự giấu icon thì app để nguyên
+
+    def test_app_retries_until_windows_writes_entry(self):
+        path = os.path.join(tempfile.mkdtemp(), "config.json")
+        self.addCleanup(shutil.rmtree, os.path.dirname(path), ignore_errors=True)
+        calls, settings = self.run_app_once(path, None)
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(settings["tray_icon_shown_for"], "")
 
     def test_entry_not_written_yet(self):
         self.add_entry("1", r"C:\Other\other.exe")

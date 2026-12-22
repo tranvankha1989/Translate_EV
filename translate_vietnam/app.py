@@ -1491,19 +1491,24 @@ def build_menu():
 def show_tray_icon_outside(attempts=20, delay=1.5):
     """Windows 11 giấu icon mới vào mục ẩn (^): đưa icon của app ra khay (xem installer.promote_tray_icon).
 
+    Chỉ làm một lần cho mỗi exe; sau đó người dùng tự giấu icon thì giữ nguyên.
     Windows ghi mục của icon vài giây sau khi icon hiện, nên thử lại một lúc.
     """
+    exe = sys.executable
     if not getattr(sys, "frozen", False):
         return  # bản chạy từ mã nguồn là python.exe: không đụng tới icon của các app Python khác
+    if installer.same_path(settings["tray_icon_shown_for"], exe):
+        return
     for _ in range(attempts):
         try:
-            done = installer.promote_tray_icon(sys.executable)
+            done = installer.promote_tray_icon(exe)
         except OSError as e:
             log(f"Không đưa được icon ra khay: {e!r}")
             return
         if done is not None:
             if done:
                 log("Đưa icon ra khay (Windows 11 đang giấu nó trong mục ẩn)")
+            settings.update(tray_icon_shown_for=exe)
             return
         time.sleep(delay)
 

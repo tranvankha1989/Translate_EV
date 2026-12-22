@@ -65,6 +65,9 @@ DEFAULTS = {
     "hotkey_snip": "ctrl+alt+d",  # chụp vùng màn hình rồi vẽ khung, mũi tên lên ảnh; Ctrl+C để chép ảnh
     "autostart": True,
     "show_panel_on_start": False,
+    # exe đã được đưa icon ra khay một lần (Windows 11 giấu icon mới vào mục ẩn ^); sau đó
+    # người dùng tự giấu / hiện icon thì app không đụng tới nữa.
+    "tray_icon_shown_for": "",
     "skip_password_managers": True,
     "skip_sensitive_text": True,
     "excluded_apps": ["keepass.exe", "keepassxc.exe", "bitwarden.exe", "1password.exe"],
