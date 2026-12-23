@@ -103,11 +103,16 @@ class QuickPopup:
         return label
 
     # ---------- hiển thị ----------
-    def open(self, request, anchor, width_hint=None):
+    def open(self, request, anchor, width_hint=None, loading=LOADING):
         """Lần dịch mới: hiện "Đang đọc và dịch…" ngay dưới vùng anchor (trái, trên, phải, dưới)."""
         self.request, self.anchor, self.width_hint = request, anchor, width_hint
         self._moved = False  # lần dịch mới: hiện lại ngay dưới vùng mới chọn
-        self._render(LOADING, "", done=False)
+        self._render(loading, "", done=False)
+
+    def dismiss(self, request):
+        """Bỏ khung của lần dịch request (bị hủy, không dịch được) nếu chưa có lần dịch mới hơn."""
+        if request == self.request:
+            self.close()
 
     def finish(self, request, message, title=""):
         """Bản dịch (hoặc thông báo lỗi) của lần dịch request."""

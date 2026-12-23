@@ -13,7 +13,7 @@ from ctypes import wintypes
 from . import holdkeys
 
 APP_NAME = "Translate Vietnam"
-APP_VERSION = "1.4.11"  # tăng số này trước mỗi lần chạy scripts\release.bat
+APP_VERSION = "1.4.12"  # tăng số này trước mỗi lần chạy scripts\release.bat
 UPDATE_REPO = "tranvankha1989/Translate_EV"  # repo GitHub chứa các bản phát hành
 AUTHOR_NAME = "Trần Văn Kha"
 DESIGN_CREDIT = "Design by KhaTran"  # dòng nhỏ cạnh tên app trên Bảng điều khiển
@@ -58,6 +58,10 @@ DEFAULTS = {
     # "key": bấm phím tự chọn (trigger_key) thì app copy đoạn đang bôi đen rồi dịch
     "trigger": "double",
     "trigger_key": "",  # phím dịch tự chọn, cùng dạng phím tắt, ví dụ "f6", "ctrl+q"
+    # Ctrl+C hai lần (hoặc phím dịch) ở chỗ chỉ đọc (tin nhắn, trang web, PDF, tài liệu): hiện bản dịch
+    # ngay dưới đoạn bôi đen như dịch vùng màn hình. Trong ô nhập chữ (khung chat đang gõ): chỉ dịch vào
+    # clipboard để Ctrl+V. Cả hai cách clipboard đều là bản dịch.
+    "copy_popup": True,
     "hotkey_vi": "f8",
     "hotkey_en": "f9",
     "hotkey_toggle": "f10",

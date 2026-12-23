@@ -363,8 +363,10 @@ class ControlPanel:
         entry.grid(row=2, column=1, sticky="ew", padx=(8, 0), pady=3)
         self.hotkey_entries.append(entry)
 
+        self._check(text, "copy_popup", "Hiện bản dịch tại chỗ khi bôi đen tin nhắn, web, PDF").grid(
+            row=3, column=0, columnspan=2, sticky="w", pady=(2, 0))
         self._check(text, "proofread_on_cut", "Nhấn Ctrl+X: sửa chính tả, câu văn (cần Gemini)").grid(
-            row=3, column=0, columnspan=2, sticky="w", pady=(2, 2))
+            row=4, column=0, columnspan=2, sticky="w", pady=(2, 2))
 
         # Dịch hình ảnh: giữ phím, kéo khung quanh vùng chữ trên màn hình
         image = ttk.LabelFrame(basic, text="Dịch hình ảnh (vùng trên màn hình)", padding=(10, 4))
@@ -1121,7 +1123,10 @@ class ControlPanel:
             "không dịch. (Nếu chọn \"Dịch khi: Mỗi lần copy\" thì chỉ cần nhấn một lần; chọn \"Bấm phím "
             "tự chọn\" thì bôi đen rồi bấm phím đó, app tự copy và dịch.)\n"
             "2. Chờ icon ở khay hệ thống tô xanh đủ 100%: clipboard lúc này là bản dịch.\n"
-            "3. Nhấn Ctrl+V để dán bản dịch.\n\n"
+            "3. Nhấn Ctrl+V để dán bản dịch.\n"
+            "Bôi đen ở chỗ chỉ đọc (tin nhắn trong khung chat, trang web, PDF, tài liệu) thì bản dịch còn "
+            "hiện ngay dưới đoạn đó, như dịch vùng màn hình. Bôi đen trong ô đang gõ chữ thì chỉ dịch "
+            "vào clipboard để Ctrl+V.\n\n"
             "Dịch vùng màn hình (file PDF không cho copy, PDF scan, ảnh, phần mềm...):\n"
             f"1. Giữ riêng phím {hold_key} khoảng {hold_time}: màn hình mờ đi, con trỏ thành dấu +.\n"
             "2. Kéo chuột bao quanh đoạn chữ cần dịch rồi thả (Esc hoặc chuột phải: hủy).\n"

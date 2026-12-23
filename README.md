@@ -3,6 +3,7 @@
 Ứng dụng Windows dịch và sửa văn bản ngay trong clipboard, chạy nền ở khay hệ thống.
 
 - Bôi đen văn bản, nhấn nhanh `Ctrl+C` hai lần: clipboard thành bản dịch Việt – Anh, chỉ việc `Ctrl+V`.
+- Bôi đen ở chỗ chỉ đọc (tin nhắn trong khung chat, trang web, PDF, tài liệu) rồi nhấn `Ctrl+C` hai lần: bản dịch hiện ngay dưới đoạn đó, như dịch vùng màn hình. Bôi đen trong ô đang gõ chữ (khung chat, ô tìm kiếm) thì chỉ dịch vào clipboard để `Ctrl+V`. Cả hai cách clipboard đều là bản dịch. Tắt ở ô *Hiện bản dịch tại chỗ khi bôi đen tin nhắn, web, PDF* trong Bảng điều khiển.
 - Bôi đen đoạn văn, nhấn `Ctrl+X`: clipboard thành bản đã sửa chính tả và câu văn, `Ctrl+V` để dán lại.
 
 Copy một lần vẫn là copy bình thường.
@@ -105,6 +106,7 @@ Dùng khi gửi ảnh màn hình cho khách hàng, đồng nghiệp: khoanh ch�
 - Nếu chưa sửa xong hoặc không sửa được (mất mạng, hết lượt, kết quả khác bản gốc quá nhiều), `Ctrl+V` dán lại đúng đoạn bạn đã cắt, không mất chữ.
 - Không sửa đoạn chỉ có một từ, nội dung riêng tư (mật khẩu, token...) và nội dung cắt từ trình soạn code, cửa sổ lệnh, Excel. Danh sách app bỏ qua đổi được ở Mở rộng → **Bảo vệ dữ liệu**.
 - Bật / tắt ở phần Điều khiển, hoặc chuột phải vào icon → *Sửa chính tả khi nhấn Ctrl+X*.
+- Để biết đoạn bôi đen nằm trong ô gõ chữ hay ở chỗ chỉ đọc (và vị trí của nó để đặt khung bản dịch), app hỏi UI Automation của Windows về ô đang có focus, chỉ khi bạn nhấn `Ctrl+C` hai lần. Không hỏi được thì khung hiện cạnh con trỏ chuột.
 - Để nhận ra `Ctrl+X` và lúc giữ phím, app dùng Raw Input của Windows ở chế độ chỉ nghe: không chặn hay làm chậm bàn phím, chỉ ghi lại thời điểm nhấn `Ctrl+X` / `Ctrl+C` và lúc giữ / nhả phím giữ (chuột chỉ được nghe trong lúc đang giữ phím đó), không lưu phím nào khác. Tắt cả hai tính năng thì app ngừng nghe bàn phím. Khi đang dùng cửa sổ của chính app (cửa sổ vẽ, Bảng điều khiển), app tạm ngừng nghe để UniKey / EVKey bỏ dấu bình thường, chuyển sang app khác thì nghe lại.
 
 ## Điều khiển

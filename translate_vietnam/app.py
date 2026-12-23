@@ -25,6 +25,7 @@ from PIL import Image
 
 from . import busycursor
 from . import filters
+from . import focus
 from . import holdkeys
 from . import hotkeys
 from . import icons
@@ -125,6 +126,7 @@ ui_queue = SimpleQueue()  # việc cần chạy trên luồng giao diện (tkint
 seen_sequence = None
 pending = None
 pending_task = None  # PROOFREAD: việc đang chờ là sửa chính tả; None: dịch theo chế độ hiện tại
+pending_in_place = False  # việc đang chờ là Ctrl+C hai lần: chỗ chỉ đọc thì hiện bản dịch tại chỗ
 clipboard_dirty = False
 last_internal_text = None
 last_copy_text = None  # lần copy trước, để nhận ra Ctrl+C hai lần
@@ -380,9 +382,74 @@ def replace_clipboard(result, sequence, job):
             kernel32.GlobalFree(handle)
 
 
-def do_translate(target, sequence, manual, job):
+IN_PLACE_LOADING = "Đang dịch…"
+IN_PLACE_FIRST_WAIT = 0.15  # chờ biết chỗ bôi đen chừng này rồi mới hiện "Đang dịch…" (không thì hiện sau)
+IN_PLACE_LAST_WAIT = 1.0  # dịch xong mà vẫn chưa biết chỗ bôi đen: chờ thêm tối đa chừng này
+
+
+class InPlaceView:
+    """Ctrl+C hai lần: hỏi Windows đoạn vừa bôi đen nằm trong ô nhập chữ hay ở chỗ chỉ đọc (tin nhắn,
+    trang web, PDF, tài liệu). Chỗ chỉ đọc thì hiện bản dịch ngay dưới đoạn đó như dịch vùng màn hình;
+    ô nhập chữ thì không hiện gì, chỉ Ctrl+V. Việc hỏi chạy song song với việc dịch."""
+
+    def __init__(self, probe=None):
+        self.cursor = selection.cursor_pos()  # con trỏ chuột lúc nhấn: chỗ hiện khung khi không biết đoạn bôi đen
+        self.kind, self.rect = None, None
+        self.request = None
+        self._known = threading.Event()
+        threading.Thread(target=self._probe, args=(probe or focus.probe,), daemon=True).start()
+
+    def _probe(self, probe):
+        try:
+            self.kind, self.rect = probe()
+        except Exception as e:
+            log(f"Không nhận ra chỗ bôi đen: {e!r}")
+            self.kind = focus.EDIT  # không rõ thì giữ cách cũ: chỉ dịch vào clipboard
+        finally:
+            self._known.set()
+
+    def anchor(self):
+        """Khung đoạn bôi đen; không có thì một khung nhỏ quanh con trỏ chuột."""
+        if self.rect:
+            return self.rect
+        x, y = self.cursor
+        return x, y - 10, x, y + 14
+
+    def start(self, wait=IN_PLACE_FIRST_WAIT):
+        """Chỗ chỉ đọc: hiện khung "Đang dịch…" (một lần). Trả về True nếu khung đang hiện."""
+        global quick_request
+        if self.request is not None:
+            return True
+        if not self._known.wait(wait) or self.kind != focus.READ:
+            return False
+        with tray_lock:
+            quick_request += 1
+            self.request = request = quick_request
+        anchor = self.anchor()
+        width = (anchor[2] - anchor[0]) if self.rect else None
+        ui_call(lambda: quick_popup and quick_popup.open(request, anchor, width, loading=IN_PLACE_LOADING))
+        return True
+
+    def finish(self, message, title=""):
+        if not self.start(IN_PLACE_LAST_WAIT):
+            return
+        request = self.request
+        ui_call(lambda: quick_popup and quick_popup.finish(request, message, title))
+
+    def dismiss(self):
+        if self.request is not None:
+            request = self.request
+            ui_call(lambda: quick_popup and quick_popup.dismiss(request))
+
+
+def result_title(result):
+    return "Tiếng Việt" if is_vietnamese(result) else "Tiếng Anh"
+
+
+def do_translate(target, sequence, manual, job, in_place=False):
     animation = None
     started = time.monotonic()
+    view = InPlaceView() if in_place else None
 
     def is_cancelled():
         return job.is_set() or clipboard_sequence() != sequence
@@ -411,27 +478,41 @@ def do_translate(target, sequence, manual, job):
 
         label = "Đang tự động dịch…" if target == AUTO else f"Đang dịch {MODE_LABEL[target].lower()}…"
         animation, update_progress = start_progress(job, label, target=target)
+        if view:
+            view.start()
         with busycursor.busy(settings["busy_cursor"]):
             result = translate(text, target, on_progress=update_progress, is_cancelled=is_cancelled)
         if not result or is_cancelled():
+            if view:
+                view.dismiss()
             return 0
 
         if result != text and not replace_clipboard(result, sequence, job):
+            if view:
+                view.dismiss()
             return 0
         job.set()
         animation.join()
         refresh_icon(target, 100, "Đã dịch xong (100%)", clear_after=0.8, job=job)
-        log_duration("dịch", text, started)
+        if view:
+            view.finish(result.strip(), result_title(result))
+        log_duration("dịch tại chỗ" if view and view.request is not None else "dịch", text, started)
         return 0
     except TranslationCancelled:
+        if view:
+            view.dismiss()
         return 0
     except Exception as e:
+        if view and is_cancelled():
+            view.dismiss()
         if not is_cancelled():
             job.set()
             if animation:
                 animation.join()
             log(f"Lỗi dịch clipboard: {e!r}")
             refresh_icon(target, status="Không thể dịch clipboard", clear_after=3, job=job)
+            if view:
+                view.finish("Không dịch được. Kiểm tra kết nối mạng hoặc API key Gemini rồi thử lại.")
             notify_translation_error()
             # Do not hammer a failed service with the same clipboard indefinitely.
             # A new clipboard event or explicit hotkey starts the next attempt.
@@ -527,13 +608,13 @@ def do_proofread(sequence, job):
 
 
 def translation_worker():
-    global active_job, busy_workers, pending, pending_task, retry_at
+    global active_job, busy_workers, pending, pending_task, pending_in_place, retry_at
     while True:
-        task, sequence, manual, job = jobs.get()
+        task, sequence, manual, job, in_place = jobs.get()
         if task == PROOFREAD:
             delay = do_proofread(sequence, job)
         else:
-            delay = do_translate(task, sequence, manual, job)
+            delay = do_translate(task, sequence, manual, job, in_place)
         with tray_lock:
             busy_workers -= 1
             if active_job is job:
@@ -541,6 +622,7 @@ def translation_worker():
                 if delay and clipboard_sequence() == sequence:
                     pending = manual
                     pending_task = PROOFREAD if task == PROOFREAD else None
+                    pending_in_place = in_place
                     retry_at = time.monotonic() + delay
         wake.set()
 
@@ -570,8 +652,8 @@ def classify_change(current_mode, trigger, is_cut, text, now, previous_text, pre
 
 
 def watcher():
-    global seen_sequence, pending, pending_task, active_job, busy_workers, retry_at, clipboard_dirty
-    global last_internal_text, last_copy_text, last_copy_at, key_copy_at
+    global seen_sequence, pending, pending_task, pending_in_place, active_job, busy_workers, retry_at
+    global clipboard_dirty, last_internal_text, last_copy_text, last_copy_at, key_copy_at
     for _ in range(MAX_WORKERS):
         threading.Thread(target=translation_worker, daemon=True).start()
     while True:
@@ -605,6 +687,7 @@ def watcher():
                         action = classify_change(mode, settings["trigger"], is_cut, current_text, now,
                                                  last_copy_text, last_copy_at, key_copy_at)
                         pending_task = None
+                        pending_in_place = False
                         if action == "proofread":
                             pending, pending_task, retry_at = False, PROOFREAD, now + CUT_DEBOUNCE
                             last_copy_text = None
@@ -612,6 +695,7 @@ def watcher():
                             pending, retry_at = False, now + DEBOUNCE_SECONDS
                         elif action == "translate":
                             pending, retry_at = False, 0
+                            pending_in_place = settings["copy_popup"]
                             key_copy_at = float("-inf")
                             last_copy_text = None  # lần bấm thứ ba bắt đầu lượt đếm mới
                         elif action == "record":
@@ -625,9 +709,9 @@ def watcher():
                 if task == PROOFREAD:
                     keywatch.consume_cut()  # các lần clipboard đổi sau đó là copy bình thường
                 active_job = threading.Event()
-                jobs.put((task, sequence, pending, active_job))
+                jobs.put((task, sequence, pending, active_job, pending_in_place and task != PROOFREAD))
                 busy_workers += 1
-                pending, pending_task = None, None
+                pending, pending_task, pending_in_place = None, None, False
 
 
 def message_listener():
@@ -709,14 +793,14 @@ def current_mode():
 
 
 def change_mode(target, *, manual=False):
-    global mode, seen_sequence, pending, pending_task, active_job, retry_at
+    global mode, seen_sequence, pending, pending_task, pending_in_place, active_job, retry_at
     with tray_lock:
         mode = target
         seen_sequence = clipboard_sequence()
         if active_job:
             active_job.set()
             active_job = None
-        pending, pending_task, retry_at = (True if manual else None), None, 0
+        pending, pending_task, pending_in_place, retry_at = (True if manual else None), None, False, 0
         refresh_icon()
     changes = {"mode": target}
     if target != OFF:
