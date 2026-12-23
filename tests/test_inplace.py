@@ -24,6 +24,17 @@ class ClassifyTests(unittest.TestCase):
         self.assertEqual(focus.classify(focus.UIA_EditControlTypeId, True, False, False), focus.READ)
         self.assertEqual(focus.classify(focus.UIA_EditControlTypeId, True, False, True), focus.EDIT)
 
+    def test_selected_text_decides_first(self):
+        group, document = 50026, 50030
+        # Khung gõ tin nhắn Zalo: nhóm "rich-input", không có ValuePattern, nhưng chữ bôi đen sửa được
+        self.assertEqual(focus.classify(group, False, None, True, False), focus.EDIT)
+        # Tin nhắn đã gửi: trang (Document) có focus, chữ bôi đen chỉ đọc
+        self.assertEqual(focus.classify(document, True, True, True, True), focus.READ)
+        # Ô gõ chữ nhưng đoạn chữ báo chỉ đọc (ô bị khóa)
+        self.assertEqual(focus.classify(focus.UIA_EditControlTypeId, True, False, True, True), focus.READ)
+        # Không có chữ bôi đen thì thuộc tính đoạn chữ không có nghĩa
+        self.assertEqual(focus.classify(group, False, None, False, False), focus.READ)
+
     def test_unknown(self):
         self.assertIsNone(focus.classify(None, None, None))
 

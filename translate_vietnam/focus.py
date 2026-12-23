@@ -66,6 +66,7 @@ UIA_ControlTypePropertyId = 30003
 UIA_IsValuePatternAvailablePropertyId = 30043
 UIA_ValueIsReadOnlyPropertyId = 30046
 UIA_EditControlTypeId = 50004
+UIA_IsReadOnlyAttributeId = 40015
 
 # Số thứ tự hàm trong bảng vtable (theo UIAutomationClient.h; 0-2 là của IUnknown)
 _RELEASE = 2
@@ -75,6 +76,7 @@ _ELEMENT_GET_CURRENT_PATTERN_AS = 14
 _TEXT_PATTERN_GET_SELECTION = 5
 _RANGE_ARRAY_GET_LENGTH = 3
 _RANGE_ARRAY_GET_ELEMENT = 4
+_RANGE_GET_ATTRIBUTE_VALUE = 9
 _RANGE_GET_BOUNDING_RECTANGLES = 10
 _RANGE_GET_TEXT = 12
 SELECTED_TEXT_PEEK = 64  # chỉ cần biết có chữ đang bôi đen trong ô hay không
@@ -170,8 +172,24 @@ def _range_text(text_range):
             _oleaut32.SysFreeString(bstr)
 
 
+def _range_read_only(text_range):
+    """Đoạn chữ này có sửa được không: True (chỉ đọc), False (gõ được), None (không rõ / lẫn cả hai)."""
+    value = VARIANT()
+    try:
+        _call(text_range, _RANGE_GET_ATTRIBUTE_VALUE, (ctypes.c_int, _P), UIA_IsReadOnlyAttributeId,
+              ctypes.byref(value))
+        if value.vt == VT_BOOL:
+            return ctypes.c_short.from_buffer(value, 8).value != 0
+        return None
+    except OSError:
+        return None
+    finally:
+        _oleaut32.VariantClear(ctypes.byref(value))
+
+
 def _selection(element):
-    """(có chữ đang bôi đen trong ô không: True / False / None nếu ô không cho hỏi, khung đoạn bôi đen)."""
+    """(có chữ đang bôi đen trong ô không: True / False / None nếu ô không cho hỏi,
+    đoạn bôi đen chỉ đọc không: True / False / None, khung đoạn bôi đen)."""
     pattern = ctypes.c_void_p()
     ranges = ctypes.c_void_p()
     try:
@@ -179,37 +197,46 @@ def _selection(element):
         _call(element, _ELEMENT_GET_CURRENT_PATTERN_AS, (ctypes.c_int, _P, _P), UIA_TextPatternId,
               ctypes.byref(iid), ctypes.byref(pattern))
         if not pattern:
-            return None, None
+            return None, None, None
         _call(pattern, _TEXT_PATTERN_GET_SELECTION, (_P,), ctypes.byref(ranges))
         if not ranges:
-            return None, None
+            return None, None, None
         length = ctypes.c_int()
         _call(ranges, _RANGE_ARRAY_GET_LENGTH, (_P,), ctypes.byref(length))
-        numbers, selected = [], False
+        numbers, selected, read_only = [], False, set()
         for i in range(length.value):
             text_range = ctypes.c_void_p()
             _call(ranges, _RANGE_ARRAY_GET_ELEMENT, (ctypes.c_int, _P), i, ctypes.byref(text_range))
             try:
-                selected = selected or bool(_range_text(text_range).strip())
+                if _range_text(text_range).strip():
+                    selected = True
+                    read_only.add(_range_read_only(text_range))
                 rects = ctypes.c_void_p()
                 _call(text_range, _RANGE_GET_BOUNDING_RECTANGLES, (_P,), ctypes.byref(rects))
                 numbers += _doubles(rects.value)
             finally:
                 _release(text_range)
-        return selected, union_rects(numbers) if selected else None
+        flag = read_only.pop() if len(read_only) == 1 else None
+        return selected, flag, union_rects(numbers) if selected else None
     except OSError:
-        return None, None
+        return None, None, None
     finally:
         _release(ranges)
         _release(pattern)
 
 
-def classify(control_type, value_available, value_read_only, has_selection=None):
+def classify(control_type, value_available, value_read_only, has_selection=None, text_read_only=None):
     """Đoạn bôi đen nằm trong ô nhập chữ (EDIT), ở chỗ chỉ đọc (READ), hay chưa đủ thông tin (None).
+
+    text_read_only: chính đoạn đang bôi đen cho biết nó sửa được hay không (thuộc tính IsReadOnly của
+    đoạn chữ). Tin nhất, nên xét trước: khung gõ tin nhắn của Zalo, Messenger... là ô "rich-input"
+    (contenteditable), Windows không báo là ô nhập chữ nhưng chữ trong đó vẫn báo là sửa được.
 
     has_selection False: ô có focus là ô gõ chữ nhưng không có chữ nào được bôi đen trong đó, tức đoạn
     vừa copy nằm chỗ khác (nhiều app chat giữ focus ở khung gõ khi bôi đen một tin nhắn) -> READ.
     """
+    if has_selection and text_read_only is not None:
+        return READ if text_read_only else EDIT
     editable = ((value_available and value_read_only is False)
                 or (control_type == UIA_EditControlTypeId and value_read_only is not True))
     if editable:
@@ -230,10 +257,10 @@ def _uia_probe():
         _call(automation, _AUTOMATION_GET_FOCUSED_ELEMENT, (_P,), ctypes.byref(element))
         if not element:
             return None, None
-        selected, rect = _selection(element)
+        selected, text_read_only, rect = _selection(element)
         kind = classify(_int_property(element, UIA_ControlTypePropertyId),
                         _bool_property(element, UIA_IsValuePatternAvailablePropertyId),
-                        _bool_property(element, UIA_ValueIsReadOnlyPropertyId), selected)
+                        _bool_property(element, UIA_ValueIsReadOnlyPropertyId), selected, text_read_only)
         return kind, rect
     except OSError:
         return None, None
