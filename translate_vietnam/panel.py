@@ -33,7 +33,14 @@ SNIP_BY_LABEL = {label: spec for spec, label in SNIP_CHOICES}
 LABEL_BY_SNIP = dict(SNIP_CHOICES)
 SNIP_CUSTOM_LABEL = "Phím tự chọn…"
 # Phím dịch không được chiếm các phím sửa chữ quen thuộc.
-_EDIT_KEYS = {"ctrl+c", "ctrl+x", "ctrl+v", "ctrl+z", "ctrl+y", "ctrl+a", "ctrl+s"}
+_EDIT_KEYS = {"ctrl+c", "ctrl+x", "ctrl+v", "ctrl+z", "ctrl+y", "ctrl+a", "ctrl+s", "ctrl+insert", "shift+insert"}
+# Việc của từng phím tắt, cho ghi chú trong hộp ghi phím.
+HOTKEY_USES = {"hotkey_toggle": "bật / tắt dịch", "hotkey_vi": "chuyển sang dịch sang tiếng Việt",
+               "hotkey_en": "chuyển sang dịch sang tiếng Anh", "hotkey_region": "chọn vùng màn hình cần dịch",
+               "hotkey_snip": "chụp vùng màn hình rồi vẽ lên ảnh"}
+HOTKEY_PROMPT = ("Bấm một phím hoặc tổ hợp phím bạn muốn dùng rồi nhả ra: một phím như F6, Caps Lock, Alt; "
+                 "nhiều phím như Ctrl+Alt, Ctrl+Q, Win+Shift+A. Phím gõ chữ (chữ, số, Space...) cần kèm Ctrl, "
+                 "Alt hoặc Win.")
 # keysym của Tk -> (nhóm phím bổ trợ, phím bên phải)
 _MOD_SYMS = {"Control_L": ("ctrl", False), "Control_R": ("ctrl", True), "Shift_L": ("shift", False),
              "Shift_R": ("shift", True), "Alt_L": ("alt", False), "Alt_R": ("alt", True),
@@ -51,12 +58,9 @@ HOTKEY_NAMES = {"hotkey_toggle": "Bật/tắt dịch", "hotkey_vi": "Sang tiến
                 "hotkey_region": "Dịch vùng màn hình", "hotkey_snip": "Chụp màn hình để vẽ",
                 "trigger_key": "Phím dịch"}
 GEMINI_KEY_URL = "https://aistudio.google.com/apikey"
-_MODIFIER_VKS = {0x10, 0x11, 0x12, 0x5B, 0x5C, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5}
 _EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 
 _user32 = ctypes.WinDLL("user32")
-_user32.GetKeyState.argtypes = [ctypes.c_int]
-_user32.GetKeyState.restype = ctypes.c_short
 _user32.GetForegroundWindow.restype = wintypes.HWND
 _user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
 _user32.GetWindowThreadProcessId.restype = wintypes.DWORD
@@ -69,62 +73,37 @@ def _foreground_is_own():
     return pid.value == os.getpid()
 
 
-def _down(vk):
-    return bool(_user32.GetKeyState(vk) & 0x8000)
-
-
-class HotkeyEntry(ttk.Entry):
-    """Ô nhập phím tắt: bấm vào ô rồi nhấn tổ hợp phím mới."""
+class HotkeyButton(ttk.Button):
+    """Nút hiện phím tắt đang dùng; bấm vào mở hộp ghi phím (giống hộp "Phím dịch")."""
 
     def __init__(self, master, panel, key):
         self.var = tk.StringVar()
-        super().__init__(master, textvariable=self.var, width=24, justify="center")
+        super().__init__(master, textvariable=self.var, width=24, command=lambda: panel.record_hotkey(key))
         self.panel, self.key = panel, key
-        self.bind("<FocusIn>", self._focus_in)
-        self.bind("<FocusOut>", self._focus_out)
-        self.bind("<KeyPress>", self._key)
-        for sequence in ("<<Paste>>", "<<Cut>>", "<Button-2>"):
-            self.bind(sequence, lambda e: "break")
         self.refresh()
 
     def refresh(self):
         self.var.set(hotkeys.display(self.panel.c.get(self.key)))
 
-    def _focus_in(self, _event):
-        # Tạm nhả phím toàn cục, nếu không Windows sẽ "nuốt" phím trước khi ô này nhận được.
-        self.panel.c.suspend_hotkeys()
-        self.var.set("Nhấn phím mới…")
 
-    def _focus_out(self, _event):
-        self.refresh()
-        self.panel.show_hotkey_errors(self.panel.c.resume_hotkeys())
+def checked_hotkey(mods, vk):
+    """Phím vừa ghi trong hộp ghi phím -> chuỗi phím tắt. ValueError nếu không dùng được."""
+    spec = hotkeys.spec_from_vk(vk, ctrl="ctrl" in mods, alt="alt" in mods, shift="shift" in mods,
+                                win="win" in mods)
+    if spec in _EDIT_KEYS:
+        raise ValueError(f"{hotkeys.display(spec)} là phím copy / dán / hoàn tác quen thuộc")
+    return spec
 
-    def _key(self, event):
-        vk = event.keycode  # trên Windows, Tk trả về virtual-key code
-        ctrl, alt, shift = _down(0x11), _down(0x12), _down(0x10)
-        win = _down(0x5B) or _down(0x5C)
-        if vk in _MODIFIER_VKS:
-            return "break"
-        if vk == 0x09 and not (ctrl or alt or win):
-            return None  # Tab: chuyển sang ô khác
-        if vk == 0x1B:  # Esc: giữ phím cũ
-            self.panel.root.focus_set()
-            return "break"
-        if vk in (0x08, 0x2E):  # Backspace / Delete: bỏ phím
-            spec = ""
-        else:
-            try:
-                spec = hotkeys.spec_from_vk(vk, ctrl=ctrl, alt=alt, shift=shift, win=win)
-            except ValueError as e:
-                self.panel.set_status(str(e), error=True)
-                return "break"
-        error = self.panel.c.set_hotkey(self.key, spec)
-        if error:
-            self.panel.set_status(error, error=True)
-        else:
-            self.panel.set_status(f"{HOTKEY_NAMES[self.key]}: {hotkeys.display(spec)}")
-        self.panel.root.focus_set()  # rời ô -> đăng ký lại phím
-        return "break"
+
+def hotkey_note(spec, use, before=""):
+    """Ghi chú dưới phím vừa ghi: use là việc phím làm, ví dụ "chọn vùng màn hình cần dịch"."""
+    shown = hotkeys.display(spec)
+    if hotkeys.tap_only(spec):
+        note = (f"{before}nhấn rồi nhả nhanh {shown} (không kèm phím khác) để {use}. "
+                f"Dùng {shown} cùng phím khác vẫn như thường.")
+    else:
+        note = f"{before}bấm {shown} để {use}."
+    return note[0].upper() + note[1:]
 
 
 def chord_text(mods, vk=None):
@@ -145,7 +124,7 @@ class KeyRecorder:
     Win+Shift+A cũng ghi được, nhấn Win không mở menu Start. Không đặt được hook thì đọc phím như thường.
     """
 
-    def __init__(self, panel, title, prompt, accept, save, on_close=None):
+    def __init__(self, panel, title, prompt, accept, save, on_close=None, allow_clear=False):
         self.panel, self.accept, self.save, self.on_close = panel, accept, save, on_close
         self.down, self.mods, self.vk, self.right, self.value = set(), set(), None, set(), None
         root = panel.root
@@ -165,6 +144,9 @@ class KeyRecorder:
         self.save_button = ttk.Button(frame, text="Lưu", command=self._save, state="disabled", takefocus=False)
         self.save_button.grid(row=3, column=1, pady=(10, 0), padx=(0, 6))
         ttk.Button(frame, text="Hủy", command=self.close, takefocus=False).grid(row=3, column=2, pady=(10, 0))
+        if allow_clear:
+            ttk.Button(frame, text="Không dùng phím", command=lambda: self._save(""), takefocus=False).grid(
+                row=3, column=0, pady=(10, 0), sticky="w")
         win.bind("<KeyPress>", self._press)
         win.bind("<KeyRelease>", self._release)
         win.protocol("WM_DELETE_WINDOW", self.close)
@@ -238,10 +220,11 @@ class KeyRecorder:
         self.win.focus_force()
         return "break"
 
-    def _save(self):
-        if self.value is None:
+    def _save(self, value=None):
+        value = self.value if value is None else value
+        if value is None:
             return
-        error = self.save(self.value)
+        error = self.save(value)
         if error:
             self.note.configure(text=error, style="Error.TLabel")
             self.win.focus_force()
@@ -359,7 +342,7 @@ class ControlPanel:
         trigger_box.bind("<<ComboboxSelected>>", lambda e: self._trigger_selected())
 
         ttk.Label(text, text="Phím bật/tắt:", width=LABEL_WIDTH).grid(row=2, column=0, sticky="w", pady=3)
-        entry = HotkeyEntry(text, self, "hotkey_toggle")
+        entry = HotkeyButton(text, self, "hotkey_toggle")
         entry.grid(row=2, column=1, sticky="ew", padx=(8, 0), pady=3)
         self.hotkey_entries.append(entry)
 
@@ -497,11 +480,12 @@ class ControlPanel:
         keys.columnconfigure(1, weight=1)
         for row, key in enumerate(("hotkey_vi", "hotkey_en", "hotkey_region")):
             ttk.Label(keys, text=HOTKEY_NAMES[key] + ":").grid(row=row, column=0, sticky="w", pady=3)
-            entry = HotkeyEntry(keys, self, key)
+            entry = HotkeyButton(keys, self, key)
             entry.grid(row=row, column=1, sticky="ew", padx=(8, 0), pady=3)
             self.hotkey_entries.append(entry)
         ttk.Label(keys, style="Hint.TLabel", wraplength=320,
-                  text="Bấm vào ô rồi nhấn phím mới. Esc: giữ phím cũ, Backspace: bỏ phím.").grid(
+                  text="Bấm vào nút rồi bấm phím mới: một phím (F8, Alt, Caps Lock...) hoặc tổ hợp phím "
+                       "(Ctrl+Alt, Ctrl+Q...).").grid(
             row=3, column=0, columnspan=2, sticky="w")
 
         privacy = ttk.Frame(tabs, padding=10)
@@ -677,9 +661,7 @@ class ControlPanel:
         self._refresh_snip_key()
         self.hold_ms_var.set(hold_ms_label(self.c.get("region_hold_ms")))
         self.refresh_checks()
-        for entry in self.hotkey_entries:
-            if self.root.focus_get() is not entry:
-                entry.refresh()
+        self._refresh_hotkeys()
         for box, key in ((self.apps_text, "excluded_apps"), (self.proofread_apps_text, "proofread_excluded_apps")):
             box.delete("1.0", "end")
             box.insert("1.0", "\n".join(self.c.get(key)))
@@ -712,17 +694,11 @@ class ControlPanel:
             return
 
         def accept(mods, vk, _right):
-            if vk is None:
-                raise ValueError("Cần một phím chính: F1–F24, hoặc chữ / số kèm Ctrl, Alt hoặc Win")
-            spec = hotkeys.spec_from_vk(vk, ctrl="ctrl" in mods, alt="alt" in mods, shift="shift" in mods,
-                                        win="win" in mods)
-            if spec in _EDIT_KEYS:
-                raise ValueError(f"{hotkeys.display(spec)} là phím copy / dán / hoàn tác quen thuộc")
-            return spec, hotkeys.display(spec), "Bôi đen chữ rồi bấm phím này: app tự copy và dịch luôn."
+            spec = checked_hotkey(mods, vk)
+            return spec, hotkeys.display(spec), hotkey_note(spec, "app tự copy và dịch luôn", "Bôi đen chữ rồi ")
 
-        KeyRecorder(self, "Phím dịch", "Bấm phím hoặc tổ hợp phím bạn muốn dùng để dịch (ví dụ F6, Ctrl+Q, "
-                    "Alt+D) rồi nhả ra. Sau này chỉ cần bôi đen chữ rồi bấm phím đó, không cần Ctrl+C.",
-                    accept, self.c.set_trigger_key, on_close=self._refresh_trigger)
+        KeyRecorder(self, "Phím dịch", HOTKEY_PROMPT + " Sau này chỉ cần bôi đen chữ rồi bấm phím đó, "
+                    "không cần Ctrl+C.", accept, self.c.set_trigger_key, on_close=self._refresh_trigger)
 
     def _refresh_snip_key(self):
         spec = self.c.get("hotkey_snip")
@@ -739,19 +715,28 @@ class ControlPanel:
             self._refresh_snip_key()
             return
 
-        def accept(mods, vk, _right):
-            if vk is None:
-                raise ValueError("Cần một phím chính: F1–F24, hoặc chữ / số kèm Ctrl, Alt hoặc Win")
-            spec = hotkeys.spec_from_vk(vk, ctrl="ctrl" in mods, alt="alt" in mods, shift="shift" in mods,
-                                        win="win" in mods)
-            if spec in _EDIT_KEYS:
-                raise ValueError(f"{hotkeys.display(spec)} là phím copy / dán / hoàn tác quen thuộc")
-            return spec, hotkeys.display(spec), "Bấm phím này ở bất cứ đâu để chụp vùng màn hình rồi vẽ lên ảnh."
+        self.record_hotkey("hotkey_snip", on_close=self._refresh_snip_key)
 
-        KeyRecorder(self, "Phím chụp màn hình", "Bấm phím hoặc tổ hợp phím bạn muốn dùng để chụp màn hình "
-                    "và vẽ (ví dụ F7, Ctrl+Alt+S, Win+Shift+A) rồi nhả ra. Tổ hợp có Win thì Windows không chạy việc "
-                    "riêng của tổ hợp đó nữa.",
-                    accept, self.c.set_snip_key, on_close=self._refresh_snip_key)
+    def record_hotkey(self, key, on_close=None):
+        """Mở hộp ghi phím cho một phím tắt (bật/tắt, sang Việt / Anh, dịch vùng, chụp màn hình)."""
+        name, use = HOTKEY_NAMES[key], HOTKEY_USES[key]
+
+        def accept(mods, vk, _right):
+            spec = checked_hotkey(mods, vk)
+            return spec, hotkeys.display(spec), hotkey_note(spec, use)
+
+        def save(spec):
+            error = self.c.save_hotkey(key, spec)
+            if not error:
+                self.set_status(f"{name}: {hotkeys.display(spec)}")
+            return error
+
+        KeyRecorder(self, name, HOTKEY_PROMPT + " Tổ hợp có Win thì Windows không chạy việc riêng của tổ hợp đó nữa.",
+                    accept, save, on_close=on_close or self._refresh_hotkeys, allow_clear=True)
+
+    def _refresh_hotkeys(self):
+        for entry in self.hotkey_entries:
+            entry.refresh()
 
     def _hold_key_selected(self):
         label = self.hold_key_var.get()

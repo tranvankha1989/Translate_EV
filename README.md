@@ -11,7 +11,7 @@ Copy một lần vẫn là copy bình thường.
 ## Tính năng
 
 - Chạy nền ở khay hệ thống, có Bảng điều khiển gọn (nút **Mở rộng** để hiện thêm tùy chọn).
-- **Dịch khi nhấn `Ctrl+C` hai lần** (mặc định), hoặc dịch mọi lần copy, hoặc **bấm phím tự chọn** (đổi ở ô *Dịch khi*). Chọn *Bấm phím tự chọn…* rồi bấm phím hoặc tổ hợp phím muốn dùng (F1–F24, hoặc chữ / số kèm Ctrl, Alt, Win; ví dụ `F6`, `Ctrl+Q`, `Alt+D`) và bấm **Lưu**. Sau đó chỉ cần bôi đen chữ rồi bấm phím đó: app tự copy và dịch, còn `Ctrl+C` lại là copy bình thường.
+- **Dịch khi nhấn `Ctrl+C` hai lần** (mặc định), hoặc dịch mọi lần copy, hoặc **bấm phím tự chọn** (đổi ở ô *Dịch khi*). Chọn *Bấm phím tự chọn…* rồi bấm phím muốn dùng: **một phím** (`F6`, `Caps Lock`, `Insert`, hoặc chỉ `Alt`, `Shift`, `Ctrl`) hay **nhiều phím** (`Ctrl+Alt`, `Ctrl+Q`, `Alt+D`, `Win+Shift+A`), rồi bấm **Lưu**. Phím gõ chữ (chữ, số, Space, Enter, mũi tên...) cần kèm Ctrl, Alt hoặc Win. Phím chỉ gồm phím bổ trợ (`Alt`, `Ctrl+Alt`...) thì nhấn rồi nhả nhanh, không kèm phím khác; dùng chúng cùng phím khác (`Alt+Tab`, `Ctrl+C`...) vẫn như thường. Sau đó chỉ cần bôi đen chữ rồi bấm phím đó: app tự copy và dịch, còn `Ctrl+C` lại là copy bình thường.
 - **Dịch vùng màn hình bằng cách giữ `Shift`** (đổi được phím và thời gian giữ): giữ phím Shift, kéo khung quanh đoạn chữ (như công cụ chụp màn hình của Windows), bản dịch hiện ngay dưới khung. Dùng được cho mọi tài liệu, kể cả PDF không cho copy, PDF scan, ảnh.
 - **Chụp màn hình và vẽ lên ảnh** (`Ctrl+Alt+D`, tự chọn phím khác được): kéo chọn vùng là ảnh đã vào clipboard (chỉ cần cắt ảnh thì dán luôn); muốn chỉ rõ thì vẽ lên ảnh với thanh công cụ như Paint của Windows: chọn vùng, cắt, xoay, lật, đổi cỡ, bút chì, đổ màu, hút màu, kính lúp, 4 loại cọ (có bút dạ quang), 24 hình (mũi tên, sao, khung chú thích...) có viền liền / đứt và tô đặc / mờ, viết chữ (chọn font, cỡ, đậm, nghiêng, gạch chân như Word), rồi nhấn `Ctrl+C` và dán thẳng vào Zalo, email. Không cần chụp rồi mở Paint.
 - **Sửa chính tả, câu văn khi nhấn `Ctrl+X`** (cần API key Gemini): sửa lỗi chính tả, dấu tiếng Việt (kể cả gõ không dấu), ngữ pháp, dấu câu; viết lại câu vụng cho tự nhiên, không bay bổng; giữ nguyên ngôn ngữ, ý và giọng văn.
@@ -93,7 +93,7 @@ Dùng khi gửi ảnh màn hình cho khách hàng, đồng nghiệp: khoanh ch�
 - Phím chọn nhanh: `S` chọn vùng, `C` cắt, `B` tách nền, `R` chữ nhật, `O` elip, `L` đường thẳng, `A` mũi tên, `K` đường cong, `G` đa giác, `P` cọ, `H` bút dạ quang, `N` bút chì, `F` đổ màu, `I` hút màu, `Z` kính lúp, `T` chữ, `E` tẩy, `V` di chuyển; `1`–`9` chọn màu trong bảng.
 - **Lưu…** (`Ctrl+S`): lưu ảnh ra file PNG hoặc JPEG.
 - Ảnh được chép đúng kích thước gốc, nét vẽ mịn. Không tốn lượt Gemini, không gửi ảnh đi đâu.
-- Đổi phím chụp ở ô *Phím chụp* trong phần **Chụp màn hình và vẽ lên ảnh** của Bảng điều khiển: chọn phím có sẵn (`Ctrl+Alt+D`, `Ctrl+Alt+A`, `F7`), *Không dùng phím tắt*, hoặc *Phím tự chọn…* rồi bấm phím hoặc tổ hợp phím muốn dùng (F1–F24, hoặc chữ / số kèm Ctrl, Alt, Win; ví dụ `F6`, `Ctrl+Alt+S`, `Win+Shift+A`) và bấm **Lưu**, giống cách chọn phím dịch. Phím đang bị phần mềm khác chiếm thì app báo và giữ phím cũ.
+- Đổi phím chụp ở ô *Phím chụp* trong phần **Chụp màn hình và vẽ lên ảnh** của Bảng điều khiển: chọn phím có sẵn (`Ctrl+Alt+D`, `Ctrl+Alt+A`, `F7`), *Không dùng phím tắt*, hoặc *Phím tự chọn…* rồi bấm một phím hoặc nhiều phím muốn dùng (ví dụ `F6`, `Caps Lock`, `Alt`, `Ctrl+Alt+S`, `Win+Shift+A`) và bấm **Lưu**, giống cách chọn phím dịch. Phím đang bị phần mềm khác chiếm thì app báo và giữ phím cũ.
 - Tổ hợp có phím `Win` mà Windows đã dùng sẵn (ví dụ `Win+Shift+A`, `Win+Shift+S` của Snipping Tool) vẫn chọn được: app nhận tổ hợp đó trước Windows (bằng hook bàn phím, chỉ so phím với tổ hợp đã chọn, không ghi lại phím nào), nên việc Windows gán cho tổ hợp đó không chạy nữa; nhả Win cũng không mở menu Start. Muốn trả lại cho Windows: chọn phím khác.
 
 ## Sửa chính tả, câu văn bằng Ctrl+X
@@ -121,7 +121,7 @@ Dùng khi gửi ảnh màn hình cho khách hàng, đồng nghiệp: khoanh ch�
 | Giữ `Shift` (đổi được) | Chọn vùng màn hình để dịch, bản dịch hiện ngay dưới vùng đó |
 | `Ctrl+Alt+D` | Chụp vùng màn hình rồi vẽ lên ảnh như Paint; `Ctrl+C` để chép ảnh |
 
-Các phím tắt đổi được trong Bảng điều khiển → Mở rộng → Phím tắt (bấm vào ô rồi nhấn phím mới; Backspace để bỏ phím). Nếu phím bị phần mềm khác chiếm, ứng dụng sẽ báo để bạn đổi phím khác.
+Các phím tắt đổi được trong Bảng điều khiển → Mở rộng → Phím tắt (bấm vào nút rồi bấm phím mới, một phím hoặc nhiều phím, giống cách chọn phím dịch; nút *Không dùng phím* để bỏ phím). Nếu phím bị phần mềm khác chiếm, ứng dụng sẽ báo để bạn đổi phím khác.
 
 ## Dịch theo lĩnh vực bằng Gemini
 

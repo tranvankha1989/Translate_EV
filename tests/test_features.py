@@ -99,18 +99,43 @@ class HotkeyTests(unittest.TestCase):
         self.assertEqual(hotkeys.display(""), "Không dùng")
 
     def test_rejects_unsafe_or_invalid_keys(self):
-        for spec in ("t", "shift+t", "alt+f4", "f25", "ctrl", "ctrl+pause"):
+        for spec in ("t", "shift+t", "alt+f4", "f25", "ctrl+pause", "win", "space", "shift+space", "esc",
+                     "shift+left", "num5", "comma", "ctrl+a+b"):
             with self.subTest(spec=spec):
                 with self.assertRaises(ValueError):
                     hotkeys.parse(spec)
 
+    def test_one_key_or_many_keys(self):
+        """Một phím (F6, Caps Lock, Alt) hoặc nhiều phím (Ctrl+Alt, Ctrl+Space, Win+Shift+A)."""
+        self.assertEqual(hotkeys.parse("alt"), (hotkeys.MOD_NOREPEAT | hotkeys.MOD["alt"], None))
+        self.assertEqual(hotkeys.parse("ctrl+alt")[1], None)
+        self.assertEqual(hotkeys.parse("capslock")[1], 0x14)
+        self.assertEqual(hotkeys.parse("insert")[1], 0x2D)
+        self.assertEqual(hotkeys.parse("ctrl+space")[1], 0x20)
+        self.assertEqual(hotkeys.normalize("Alt + Ctrl"), "ctrl+alt")
+        self.assertTrue(hotkeys.tap_only("alt"))
+        self.assertFalse(hotkeys.tap_only("alt+d"))
+        self.assertFalse(hotkeys.tap_only(""))
+        self.assertEqual(hotkeys.display("alt"), "Alt")
+        self.assertEqual(hotkeys.display("ctrl+alt"), "Ctrl+Alt")
+        self.assertEqual(hotkeys.display("capslock"), "Caps Lock")
+        self.assertEqual(hotkeys.display("ctrl+vk6b"), "Ctrl+Num +")
+
     def test_spec_from_vk(self):
         self.assertEqual(hotkeys.spec_from_vk(0x79), "f10")
         self.assertEqual(hotkeys.spec_from_vk(0x54, ctrl=True, shift=True), "ctrl+shift+t")
+        self.assertEqual(hotkeys.spec_from_vk(None, alt=True), "alt")
+        self.assertEqual(hotkeys.spec_from_vk(None, ctrl=True, alt=True), "ctrl+alt")
+        self.assertEqual(hotkeys.spec_from_vk(0x14), "capslock")
+        self.assertEqual(hotkeys.spec_from_vk(0x6B, ctrl=True), "ctrl+vk6b")
         with self.assertRaises(ValueError):
             hotkeys.spec_from_vk(0x54)  # chữ cái không kèm Ctrl/Alt/Win
         with self.assertRaises(ValueError):
-            hotkeys.spec_from_vk(0x13, ctrl=True)  # Pause
+            hotkeys.spec_from_vk(0x13, ctrl=True)  # Ctrl+Pause là Break
+        with self.assertRaises(ValueError):
+            hotkeys.spec_from_vk(None, win=True)  # Win riêng: menu Start
+        with self.assertRaises(ValueError):
+            hotkeys.spec_from_vk(None)
 
 
 class FakeResponse:

@@ -1264,23 +1264,27 @@ class Controller:
             return f"Phím {hotkeys.display(spec)} {errors['trigger_key']}."
         return None
 
-    def set_snip_key(self, spec):
-        """Phím chụp màn hình để vẽ (chuỗi rỗng: không dùng). Phím bị phần mềm khác chiếm thì giữ phím cũ.
+    def save_hotkey(self, key, spec):
+        """Đổi một phím tắt (chuỗi rỗng: không dùng). Phím bị phần mềm khác chiếm thì giữ phím cũ.
         Trả về lời báo lỗi hoặc None."""
-        old = settings["hotkey_snip"]
-        error = self.set_hotkey("hotkey_snip", spec)
+        old = settings[key]
+        error = self.set_hotkey(key, spec)
         if error:
             return error
         errors = register_hotkeys()
-        if "hotkey_snip" in errors:
-            settings.update(hotkey_snip=old)
+        if key in errors:
+            settings.update(**{key: old})
         if keys_paused:  # hộp ghi phím còn mở (phím bị chiếm): phím tắt vẫn phải tạm nhả
             hotkey_manager.apply({})
-        elif "hotkey_snip" in errors:
+        elif key in errors:
             register_hotkeys()
-        if "hotkey_snip" in errors:
-            return f"Phím {hotkeys.display(spec)} {errors['hotkey_snip']}. Hãy chọn phím khác."
+        if key in errors:
+            return f"Phím {hotkeys.display(spec)} {errors[key]}. Hãy chọn phím khác."
         return None
+
+    def set_snip_key(self, spec):
+        """Phím chụp màn hình để vẽ (chuỗi rỗng: không dùng)."""
+        return self.save_hotkey("hotkey_snip", spec)
 
     def pause_keys(self, paused):
         """Đang ghi phím trong Bảng điều khiển: tạm nhả phím tắt và tắt phím giữ, ghi xong bật lại."""

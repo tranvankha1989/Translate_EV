@@ -94,16 +94,20 @@ def display(spec):
         return "?"
     parts = [MOD_LABELS[m] for m in MODS if m in mods]
     if vk is not None:
-        name = key_name(vk)
-        if vk in _NAMED:
-            parts.append(_NAMED[vk][1])
-        elif name[:2] == "vk":
-            parts.append(f"Phím {vk:#04x}")
-        elif name[:3] == "num":
-            parts.append(f"Num {name[3:]}")
-        else:
-            parts.append(name.upper())
+        parts.append(key_label(vk))
     return " + ".join(parts)
+
+
+def key_label(vk):
+    """Tên phím chính hiện cho người dùng, ví dụ 0x14 -> "Caps Lock", 0x51 -> "Q"."""
+    name = key_name(vk)
+    if vk in _NAMED:
+        return _NAMED[vk][1]
+    if name[:2] == "vk":
+        return f"Phím {vk:#04x}"
+    if name[:3] == "num":
+        return f"Num {name[3:]}"
+    return name.upper()
 
 
 def label(key, custom=""):

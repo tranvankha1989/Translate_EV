@@ -419,6 +419,13 @@ def _mask_keys():
 hold.mask_keys = _mask_keys
 
 
+def release_masked(vk, scan, flags):
+    """Hook đã chặn lần nhả Alt / Win của phím tắt chỉ gồm phím bổ trợ: gõ phím không gán rồi mới nhả,
+    để Windows không mở thanh menu / menu Start."""
+    _send_keys([(VK_MASK, 0, 0, INJECT_TAG, False), (VK_MASK, 0, 0, INJECT_TAG, True),
+                (vk, scan, flags, INJECT_TAG, True)])
+
+
 def send_copy():
     """Gõ Ctrl+C để copy đoạn đang bôi đen (phím dịch tùy chỉnh). Ctrl đang được giữ thì chỉ gõ C."""
     c = (VK_C, user32.MapVirtualKeyW(VK_C, 0), 0, INJECT_TAG)

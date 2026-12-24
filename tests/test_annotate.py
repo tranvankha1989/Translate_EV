@@ -393,6 +393,80 @@ class WinComboTests(unittest.TestCase):
         self.assertEqual(r.accepted, [(frozenset({"win", "shift"}), 0x41, frozenset({"win"}))])
 
 
+class TapKeyTests(unittest.TestCase):
+    """Phím tắt chỉ gồm phím bổ trợ (Alt, Ctrl+Alt): nhấn rồi nhả nhanh, không kèm phím khác."""
+
+    LALT, LCTRL, LSHIFT = 0xA4, 0xA2, 0xA0
+
+    def setUp(self):
+        from translate_vietnam import hotkeys
+        self.now = 0.0
+        self.held = set()
+        self.fired, self.released = [], []
+        self.m = hotkeys.HookMatcher(lambda: frozenset(self.held), self.fired.append, lambda: None,
+                                     lambda vk, scan, flags: self.released.append(vk), clock=lambda: self.now)
+        self.m.taps = {frozenset({"alt"}): "alt", frozenset({"ctrl", "alt"}): "ctrl+alt",
+                       frozenset({"shift"}): "shift"}
+
+    def press(self, vk, group=None):
+        blocked = self.m.on_key(vk, True)
+        if group:
+            self.held.add(group)
+        return blocked
+
+    def release(self, vk, group=None):
+        blocked = self.m.on_key(vk, False)
+        if group:
+            self.held.discard(group)
+        return blocked
+
+    def test_alt_tap_fires_and_masks_release(self):
+        self.assertFalse(self.press(self.LALT, "alt"))
+        self.assertTrue(self.release(self.LALT, "alt"))  # app tự nhả Alt sau phím che: không mở thanh menu
+        self.assertEqual((self.fired, self.released), (["alt"], [self.LALT]))
+
+    def test_shift_tap_passes_release(self):
+        self.press(self.LSHIFT, "shift")
+        self.assertFalse(self.release(self.LSHIFT, "shift"))
+        self.assertEqual((self.fired, self.released), (["shift"], []))
+
+    def test_two_modifiers_fire_once(self):
+        self.press(self.LCTRL, "ctrl")
+        self.press(self.LALT, "alt")
+        self.press(self.LALT, "alt")  # lặp phím khi giữ
+        self.release(self.LCTRL, "ctrl")
+        self.release(self.LALT, "alt")
+        self.assertEqual(self.fired, ["ctrl+alt"])
+
+    def test_with_other_key_or_held_long_does_nothing(self):
+        self.press(self.LALT, "alt")
+        self.assertFalse(self.m.on_key(0x09, True))  # Alt+Tab vẫn như thường
+        self.m.on_key(0x09, False)
+        self.assertFalse(self.release(self.LALT, "alt"))
+        self.press(self.LSHIFT, "shift")
+        self.now += 2  # giữ lâu: phím giữ để chọn vùng
+        self.release(self.LSHIFT, "shift")
+        self.assertEqual(self.fired, [])
+
+    def test_own_keys_ignored(self):
+        self.assertFalse(self.m.on_key(self.LALT, True, own=True))
+        self.assertFalse(self.m.on_key(self.LALT, False, own=True))
+        self.assertEqual(self.fired, [])
+
+
+class PanelHotkeyTests(unittest.TestCase):
+    def test_checked_hotkey(self):
+        from translate_vietnam import panel
+        self.assertEqual(panel.checked_hotkey(frozenset({"alt"}), None), "alt")
+        self.assertEqual(panel.checked_hotkey(frozenset(), 0x75), "f6")
+        for mods, vk in ((frozenset({"ctrl"}), 0x43), (frozenset({"shift"}), 0x2D), (frozenset(), 0x41)):
+            with self.assertRaises(ValueError):
+                panel.checked_hotkey(mods, vk)
+        self.assertIn("nhả nhanh Alt", panel.hotkey_note("alt", "dịch"))
+        self.assertEqual(panel.hotkey_note("f6", "app tự copy và dịch luôn", "Bôi đen chữ rồi "),
+                         "Bôi đen chữ rồi bấm F6 để app tự copy và dịch luôn.")
+
+
 class KeyCaptureTests(unittest.TestCase):
     def test_combo_started_in_recorder_is_kept_when_focus_moves(self):
         from translate_vietnam import hotkeys
