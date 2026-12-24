@@ -9,8 +9,11 @@
   (liền / đứt / không) và tô (đặc / mờ) bằng Màu 2.
 - Màu 1 (nét, chữ), Màu 2 (tô), bảng màu, chọn màu bất kỳ, cỡ nét; hoàn tác / làm lại.
 Vẽ xong nhấn Ctrl+C: ảnh đã vẽ vào clipboard, cửa sổ đóng, chỉ việc Ctrl+V vào Zalo, email, Word...
-Hình vẽ được giữ riêng (sửa, tẩy, hoàn tác được); việc đụng tới điểm ảnh (xoay, lật, đổi cỡ, dời vùng chọn) thì
-gộp hình vào ảnh trước. Mọi hàm giao diện chạy trên luồng giao diện (tkinter).
+Mỗi hình vẽ là một lớp riêng (như layer của Photoshop, bản gọn): bấm (không kéo) vào hình đã vẽ lúc nào cũng
+chọn lại được để kéo tay nắm đổi cỡ, kéo để dời, đổi màu / nét / tô, Delete để xóa, Ctrl+] / Ctrl+[ đưa lên trên /
+xuống dưới; kéo chuột thì vẫn vẽ hình mới, kể cả bắt đầu trên hình cũ. Công cụ Di chuyển (V) thì bấm là chọn và
+kéo luôn. Tẩy, hoàn tác cũng theo từng hình. Việc đụng tới điểm ảnh (xoay, lật,
+đổi cỡ, dời vùng chọn) thì gộp hình vào ảnh trước. Mọi hàm giao diện chạy trên luồng giao diện (tkinter).
 """
 import copy
 import ctypes
@@ -44,7 +47,7 @@ TOOL_TIPS = {
     "pencil": "Bút chì (N)",
     "fill": "Đổ màu (F): bấm vào vùng cần tô bằng Màu 1",
     "text": "Viết chữ (T): bấm vào ảnh rồi gõ; bấm vào chữ đã viết để sửa, kéo để dời",
-    "move": "Di chuyển ảnh (V), hoặc kéo bằng chuột phải",
+    "move": "Di chuyển (V): bấm vào hình đã vẽ để chọn, dời, đổi cỡ; kéo chỗ trống (hoặc chuột phải) để dời ảnh",
     "eraser": "Tẩy (E): bấm vào nét vẽ để xóa nét đó",
     "picker": "Hút màu (I): bấm vào ảnh để lấy màu đó",
     "zoom": "Kính lúp (Z): bấm để phóng to, chuột phải để thu nhỏ; Ctrl + lăn chuột, Ctrl+0: vừa khung",
@@ -57,6 +60,8 @@ BRUSH_NAMES = dict(BRUSHES)
 BRUSH_KINDS = frozenset(BRUSH_NAMES) | {"pencil"}
 RESIZABLE = geo.BOX_KINDS | {"line", "arrow"}  # vẽ xong còn tay nắm để đổi cỡ, dời (như Paint)
 DRAW_TOOLS = frozenset(geo.NAMES) | BRUSH_KINDS  # công cụ vẽ ra một hình (chọn màu / nét khi đang tẩy: quay về)
+LAYER_KINDS = DRAW_TOOLS  # hình bấm vào là chọn lại được (mỗi hình một lớp); chữ sửa bằng công cụ chữ
+LAYER_HINT = "bấm vào hình đã vẽ để chọn lại, đổi cỡ, dời"
 SHORTCUTS = {"r": "rect", "o": "ellipse", "l": "line", "a": "arrow", "k": "curve", "g": "polygon", "p": "pen",
              "h": "marker", "n": "pencil", "t": "text", "e": "eraser", "v": "move", "s": "select", "c": "crop",
              "f": "fill", "i": "picker", "z": "zoom"}
@@ -360,6 +365,14 @@ def shape_paths(shape):
     if kind == "polygon":
         return [(list(pts), bool(shape.style.get("closed")))]
     return [(list(pts), False)]
+
+
+def fit_points(points, old, new):
+    """Co giãn các điểm từ khung old sang khung new (left, top, right, bottom). Khung bẹt (nét thẳng đứng /
+    nằm ngang) thì chỉ dời theo chiều đó."""
+    def axis(v, o0, o1, n0, n1):
+        return n0 + (v - o0) * (n1 - n0) / (o1 - o0) if o1 != o0 else v + (n0 + n1 - o0 - o1) / 2
+    return [(axis(x, old[0], old[2], new[0], new[2]), axis(y, old[1], old[3], new[1], new[3])) for x, y in points]
 
 
 def shifted(shape, dx, dy):
@@ -959,6 +972,7 @@ class Editor:
         self._bar_pressed = None
         self.sel = None  # vùng chọn: box, mask, path (chọn tự do), float (điểm ảnh đã nhấc lên)
         self.active = None  # hình vừa vẽ còn tay nắm (như Paint): kéo để đổi cỡ / dời, đổi màu, nét
+        self._click_pick = None  # hình đã vẽ dưới chỗ vừa bấm (thả chuột không kéo: chọn lại hình đó)
         self._grip = None  # đang kéo tay nắm: [tay nắm, điểm ban đầu, chỗ bấm, trạng thái trước, đã kéo chưa]
         self._sel_drag = self._sel_new = None
         self._crop_from = self._crop_to = None
@@ -1156,7 +1170,9 @@ class Editor:
                 win.bind(f"<Control-{key}>", lambda e, h=handler: h())
         for sequence, handler in (("<Control-Return>", self._finish_text), ("<Escape>", self._escape),
                                   ("<Control-plus>", self.zoom_in), ("<Control-equal>", self.zoom_in),
-                                  ("<Control-minus>", self.zoom_out), ("<Control-0>", self.zoom_fit)):
+                                  ("<Control-minus>", self.zoom_out), ("<Control-0>", self.zoom_fit),
+                                  ("<Control-bracketright>", lambda: self.reorder_active(True)),
+                                  ("<Control-bracketleft>", lambda: self.reorder_active(False))):
             win.bind(sequence, lambda e, h=handler: h())
         win.bind("<Key>", self._on_key)
 
@@ -1194,7 +1210,8 @@ class Editor:
 
     def _shape_tip(self, kind):
         key = KEY_OF.get(kind)
-        return f"{geo.NAMES[kind]} ({key})" if key else geo.NAMES[kind]
+        name = f"{geo.NAMES[kind]} ({key})" if key else geo.NAMES[kind]
+        return f"{name}: {LAYER_HINT}"
 
     def _layout(self):
         """Vị trí các nút trên thanh công cụ: danh sách {key, x0, x1, y0, y1, tip, action}."""
@@ -1759,7 +1776,7 @@ class Editor:
         if self.editing is not None:
             self.editing[0].color = color
             self._render_text(self.editing)
-        if self.tool in ("eraser", "move", "bg_color", "bg_wand", "bg_eraser"):
+        if self.active is None and self.tool in ("eraser", "move", "bg_color", "bg_wand", "bg_eraser"):
             self.set_tool(self.last_draw_tool)
         self._restyle_active(color=color)
         self._draw_bar()
@@ -1792,21 +1809,21 @@ class Editor:
 
     def set_width(self, base):
         self.width_base = base
-        if self.tool in ("eraser", "move", "text", "bg_color", "bg_wand"):
+        if self.active is None and self.tool in ("eraser", "move", "text", "bg_color", "bg_wand"):
             self.set_tool(self.last_draw_tool)
         self._restyle_active(width=base * self.u)
         self._draw_bar()
 
     def set_outline(self, value):
         self.outline = value
-        if self.tool not in geo.NAMES:
+        if self.active is None and self.tool not in geo.NAMES:
             self.set_tool(self.last_draw_tool if self.last_draw_tool in geo.NAMES else "rect")
         self._restyle_active(**self._paint_style(self.active[0].kind) if self.active else {})
         self._draw_bar()
 
     def set_fill(self, value):
         self.fill = value
-        if self.tool not in geo.FILLABLE:
+        if self.active is None and self.tool not in geo.FILLABLE:
             self.set_tool(self.last_draw_tool if self.last_draw_tool in geo.FILLABLE else "rect")
         self._restyle_active(**self._paint_style(self.active[0].kind) if self.active else {})
         self._draw_bar()
@@ -1954,7 +1971,9 @@ class Editor:
         self._down = True
         tool = self.tool
         if tool == "move":
-            self._move_start(event)
+            if not self._pick_layer(event):
+                self._deactivate()
+                self._move_start(event)
             return
         if tool == "eraser":
             self.erasing, self._erase_marked = True, False
@@ -1990,13 +2009,12 @@ class Editor:
             shape.points.append(point)
             self._redraw_current()
             return
-        if self.active is not None:
-            grip = self.grip_at(*self._cpos(event))
-            if grip:
-                self._grip_start(grip, event)
-                return
-            self._deactivate()  # bấm ra ngoài hình vừa vẽ: chốt nó, vẽ hình mới
+        if self._pick_layer(event, pick=False):  # tay nắm của hình đang chọn
+            return
+        self._deactivate()  # bấm ra ngoài hình đang chọn: bỏ chọn, vẽ hình mới
         self._finish_pending()
+        # Bấm trúng hình đã vẽ: thả chuột mà chưa kéo thì chọn lại hình đó (kéo thì vẽ hình mới như thường).
+        self._click_pick = None if event.state & CONTROL_MASK else self.entry_at(*self._cpos(event), LAYER_KINDS)
         self.current, self.bend = self._new_shape(tool, point), 0
         self._redraw_current()
 
@@ -2094,6 +2112,11 @@ class Editor:
         shape = self.current
         if shape is None:
             return
+        pick, self._click_pick = self._click_pick, None
+        if pick is not None and is_tiny(shape) and any(e is pick for e in self.entries):
+            self._cancel_current()
+            self._activate(pick)
+            return
         if shape.kind == "curve":  # như Paint: kéo đường thẳng, rồi kéo hai lần nữa để uốn
             if self.bend == 0:
                 if is_tiny(shape):
@@ -2142,8 +2165,15 @@ class Editor:
         elif self.tool == "select" and not self._down:
             inside = self.sel is not None and self._in_sel((x / self.scale, y / self.scale))
             self._apply_cursor(MOVE_CURSOR if inside else self.draw_cursor)
-        elif self.active is not None and not self._down:
-            self._apply_cursor(GRIP_CURSORS.get(self.grip_at(x, y)))
+        elif not self._down and (self.tool in DRAW_TOOLS or self.tool == "move"):
+            grip = self.grip_at(x, y)
+            if grip:
+                self._apply_cursor(GRIP_CURSORS[grip])
+            elif (self.current is None and not event.state & CONTROL_MASK
+                  and self.entry_at(x, y, LAYER_KINDS) is not None):
+                self._apply_cursor("hand2")  # bấm để chọn lại hình này
+            else:
+                self._apply_cursor()
 
     # ---------- hình đang vẽ ----------
     def _preview_items(self, shape):
@@ -2260,6 +2290,37 @@ class Editor:
     def _activate(self, entry):
         self.active = entry
         self._draw_grips()
+
+    def _pick_layer(self, event, pick=True):
+        """Bấm vào tay nắm của hình đang chọn, hoặc (pick) vào một hình đã vẽ: chọn hình đó và bắt đầu kéo
+        (dời; kéo tay nắm thì đổi cỡ). Trả về True nếu đã xử lý cú bấm."""
+        x, y = self._cpos(event)
+        grip = self.grip_at(x, y)
+        if grip:
+            self._grip_start(grip, event)
+            return True
+        entry = self.entry_at(x, y, LAYER_KINDS) if pick else None
+        if entry is None:
+            return False
+        self._activate(entry)
+        self._grip_start("body", event)
+        return True
+
+    def reorder_active(self, top):
+        """Ctrl+] / Ctrl+[: đưa hình đang chọn lên trên cùng / xuống dưới cùng các hình (như layer)."""
+        entry = self.active
+        if entry is None or self._grip is not None or len(self.entries) < 2:
+            return
+        others = [e for e in self.entries if e is not entry]
+        order = others + [entry] if top else [entry] + others
+        if order == self.entries:
+            return
+        self._checkpoint()
+        self.entries = order
+        for e in order:
+            for item in e[1]:
+                self.canvas.tag_raise(item)
+        self.canvas.tag_raise("overlay")
 
     def _deactivate(self):
         """Chốt hình vừa vẽ: bỏ tay nắm (hình vẫn còn trên ảnh, hoàn tác được như cũ)."""
@@ -2379,7 +2440,10 @@ class Editor:
                     nx, ny = clamp_point((nx, ny), size, margin)
                     left, right = (nx, fixed_x) if "w" in grip else (fixed_x, nx)
                     top, bottom = (ny, fixed_y) if "n" in grip else (fixed_y, ny)
-            shape.points = [(left, top), (right, bottom)]
+            if shape.kind in geo.BOX_KINDS and len(start_points) == 2:
+                shape.points = [(left, top), (right, bottom)]
+            else:  # cọ, đường cong, đa giác: co giãn mọi điểm theo khung mới
+                shape.points = fit_points(start_points, old, (left, top, right, bottom))
         self._delete_items(self.current_items)
         self.current_items = self._preview_items(shape)
         self._draw_grips()
@@ -2480,7 +2544,7 @@ class Editor:
             sprite, sx, sy = info
             area = (max(0, math.floor(x - r - sx)), max(0, math.floor(y - r - sy)),
                     min(sprite.width, math.ceil(x + r - sx)), min(sprite.height, math.ceil(y + r - sy)))
-            if area[2] > area[0] and area[3] > area[1] and sprite.getchannel("A").crop(area).getextrema()[1] > 40:
+            if area[2] > area[0] and area[3] > area[1] and sprite.crop(area).getchannel("A").getextrema()[1] > 40:
                 return True
         return False
 

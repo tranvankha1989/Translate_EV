@@ -452,3 +452,92 @@ class ResizeHandleTests(EditorCase):
         ed._settle()
         self.assertIsNone(ed.active)
         self.assertEqual(ed.canvas.find_withtag("grip"), ())
+
+
+class LayerTests(EditorCase):
+    """Mỗi hình là một lớp: vẽ hình khác rồi vẫn bấm chọn lại hình cũ để đổi cỡ, dời, đổi màu, xếp lớp."""
+
+    def click(self, x, y, state=0):
+        self.ed._press(ev(x, y, state))
+        self.ed._release(ev(x, y))
+
+    def test_click_old_shape_selects_it_and_resizes(self):
+        ed = self.ed
+        drag(ed, (100, 100), (200, 160))
+        first = ed.entries[0]
+        drag(ed, (220, 30), (280, 80))
+        self.assertIs(ed.active, ed.entries[1])
+        self.click(200, 130)  # bấm trúng cạnh phải của hình đầu
+        self.assertIs(ed.active, first)
+        self.assertEqual(len(ed.shapes), 2)  # không vẽ thêm hình
+        x, y = ed._grip_points(first[0])["se"]
+        drag(ed, (x, y), (x + 40, y + 20))
+        self.assertEqual(ed.shapes[0].points, [(100, 100), (240, 180)])
+        self.assertEqual(ed.shapes[1].points, [(220, 30), (280, 80)])  # hình kia giữ nguyên
+        ed.undo()
+        self.assertEqual(ed.shapes[0].points, [(100, 100), (200, 160)])
+
+    def test_drag_from_old_shape_still_draws_new(self):
+        ed = self.ed
+        drag(ed, (100, 100), (200, 160))
+        ed._deactivate()
+        drag(ed, (200, 160), (260, 190))  # bắt đầu ngay góc hình cũ
+        self.assertEqual(len(ed.shapes), 2)
+        self.assertEqual(ed.shapes[0].points, [(100, 100), (200, 160)])
+
+    def test_ctrl_click_on_old_shape_does_not_select(self):
+        ed = self.ed
+        drag(ed, (100, 100), (200, 160))
+        ed._deactivate()
+        self.click(200, 130, annotate.CONTROL_MASK)
+        self.assertIsNone(ed.active)
+
+    def test_brush_stroke_can_be_selected_and_scaled(self):
+        ed = self.ed
+        ed.set_tool("marker")
+        ed._press(ev(100, 100))
+        for x in (120, 140, 160, 180, 200):
+            ed._drag(ev(x, 100 + (x - 100) // 2))
+        ed._release(ev(200, 150))
+        self.assertIsNone(ed.active)  # cọ vẽ xong không hiện tay nắm
+        ed.set_tool("rect")
+        self.click(160, 130)
+        self.assertEqual(ed.active[0].kind, "marker")
+        left, top, right, bottom = annotate._box(ed.active[0].points)
+        x, y = ed._grip_points(ed.active[0])["e"]
+        drag(ed, (x, y), (x + 50, y))  # kéo cạnh phải: nét dài gấp rưỡi
+        new = annotate._box(ed.shapes[0].points)
+        self.assertAlmostEqual(new[2] - new[0], 1.5 * (right - left))
+        self.assertEqual((new[1], new[3]), (top, bottom))
+
+    def test_move_tool_picks_and_drags_at_once(self):
+        ed = self.ed
+        drag(ed, (100, 100), (200, 160))
+        ed.set_tool("move")
+        self.assertIsNone(ed.active)
+        where = ed.rect
+        drag(ed, (200, 130), (220, 140))
+        self.assertEqual(ed.shapes[0].points, [(120, 110), (220, 170)])
+        self.assertEqual(ed.rect, where)  # cửa sổ không bị dời
+        ed.set_color("#00ff00")  # đổi màu cho hình đang chọn, vẫn giữ công cụ Di chuyển
+        self.assertEqual((ed.shapes[0].color, ed.tool), ("#00ff00", "move"))
+
+    def test_bring_to_front_and_back(self):
+        ed = self.ed
+        drag(ed, (100, 100), (200, 160))
+        drag(ed, (250, 120), (150, 180))  # bắt đầu ngoài hình đang chọn: vẽ hình thứ hai đè lên
+        first, second = ed.shapes
+        self.click(100, 130)
+        ed.reorder_active(True)
+        self.assertEqual(ed.shapes, [second, first])
+        ed.reorder_active(False)
+        self.assertEqual(ed.shapes, [first, second])
+        ed.reorder_active(True)
+        ed.undo()
+        self.assertEqual(ed.shapes, [first, second])
+
+    def test_fit_points(self):
+        self.assertEqual(annotate.fit_points([(0, 0), (10, 5)], (0, 0, 10, 5), (0, 0, 20, 10)),
+                         [(0, 0), (20, 10)])
+        self.assertEqual(annotate.fit_points([(5, 0), (5, 10)], (5, 0, 5, 10), (10, 0, 10, 10)),
+                         [(10, 0), (10, 10)])  # nét thẳng đứng: chỉ dời ngang
