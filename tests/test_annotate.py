@@ -814,50 +814,23 @@ class FrostedBackdropTests(unittest.TestCase):
         ed.copied = True
         ed.close()
 
-    def test_click_outside_closes_like_escape_unless_busy(self):
+    def test_click_outside_keeps_window_open(self):
+        """Bấm nhầm ra ngoài cửa sổ vẽ không đóng nó: không mất ảnh vừa chụp / đã vẽ."""
         import tkinter as tk
         root = tk.Tk()
         root.withdraw()
         self.addCleanup(root.destroy)
         shot = (Image.new("RGB", (1600, 900), "gray"), (0, 0))
         ed = annotate.Editor(root, Image.new("RGB", (300, 200), "white"), (400, 300, 700, 500), screen=shot)
-        ed._outside_ignore_until = 0.0
-        ed._outside_pressed = False
-        inside = (ed.win_pos[0] + 20, ed.win_pos[1] + 20)
-        outside = (10, 10)
-        self.assertTrue(ed._inside_window(inside))
-        self.assertFalse(ed._inside_window(outside))
-
-        # Bấm chuột bên trong khung: không đóng
+        self.addCleanup(ed.close, False)
+        ed.show()
+        self.assertNotIn("outside", ed._jobs)  # không còn theo dõi chuột bên ngoài để đóng
         with patch.object(annotate.selection, "key_down", side_effect=lambda vk: vk == annotate.selection.VK_LBUTTON), \
-                patch.object(annotate.selection, "cursor_pos", return_value=inside):
-            ed._poll_outside()
+                patch.object(annotate.selection, "cursor_pos", return_value=(10, 10)):
+            for _ in range(3):
+                root.update()
         self.assertFalse(ed.closed)
-
-        # Đang mở menu / hộp thoại rồi bấm bên ngoài: không đóng
-        ed._outside_pressed = False
-        ed._menu_open = True
-        with patch.object(annotate.selection, "key_down", side_effect=lambda vk: vk == annotate.selection.VK_LBUTTON), \
-                patch.object(annotate.selection, "cursor_pos", return_value=outside):
-            ed._poll_outside()
-        self.assertFalse(ed.closed)
-        ed._menu_open = False
-
-        ed._outside_pressed = False
-        ed._dialog_open = True
-        with patch.object(annotate.selection, "key_down", side_effect=lambda vk: vk == annotate.selection.VK_LBUTTON), \
-                patch.object(annotate.selection, "cursor_pos", return_value=outside):
-            ed._poll_outside()
-        self.assertFalse(ed.closed)
-        ed._dialog_open = False
-
-        # Bấm chuột ra ngoài khung bình thường: đóng ngay không hỏi (như Esc)
-        ed._outside_pressed = False
-        ed.copied = False
-        with patch.object(annotate.messagebox, "askyesno", side_effect=AssertionError("không được hỏi")), \
-                patch.object(annotate.selection, "key_down", side_effect=lambda vk: vk == annotate.selection.VK_LBUTTON), \
-                patch.object(annotate.selection, "cursor_pos", return_value=outside):
-            ed._poll_outside()
+        ed._escape()  # Esc vẫn đóng
         self.assertTrue(ed.closed)
 
     def test_clamp_and_keep_visible(self):
